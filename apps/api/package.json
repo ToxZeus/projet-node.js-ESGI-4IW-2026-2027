@@ -1,0 +1,13 @@
+{
+  "name": "@projet/api",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "rolldown -c",
+    "start": "node dist/main.js"
+  },
+  "dependencies": {
+    "@projet/framework": "^1.0.0"
+  }
+}
