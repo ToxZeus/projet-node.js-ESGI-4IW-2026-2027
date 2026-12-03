@@ -1,7 +1,7 @@
-import type { Context } from './context.ts';
+import type { Context } from '../http/context.ts';
 import type { ParamSegment, RestSegment } from './pattern.ts';
 import { compilePattern, matchParam, splitPath } from './pattern.ts';
-import type { HttpResponse } from './response.ts';
+import type { HttpResponse } from '../http/response.ts';
 
 export type Controller = (ctx: Context) => HttpResponse | Promise<HttpResponse>;
 

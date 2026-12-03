@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { json } from './response.ts';
-import type { Middleware } from './router.ts';
-import { Route } from './routes.ts';
+import { json } from '../../src/http/response.ts';
+import type { Middleware } from '../../src/routing/router.ts';
+import { Route } from '../../src/routing/routes.ts';
 
 const controller = () => json(null);
 

@@ -1,8 +1,8 @@
 import { createServer } from 'node:http';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { afterEach, describe, expect, it } from 'vitest';
-import type { HttpResponse } from './response.ts';
-import { html, json, registerFormat, resetFormats, respond, sendResponse, text, xml } from './response.ts';
+import type { HttpResponse } from '../../src/http/response.ts';
+import { html, json, registerFormat, resetFormats, respond, sendResponse, text, xml } from '../../src/http/response.ts';
 
 interface Result {
   status: number;

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseQuery } from './query.ts';
+import { parseQuery } from '../../src/http/query.ts';
 
 describe('parseQuery', () => {
   it('renvoie un objet vide sans paramètres', () => {

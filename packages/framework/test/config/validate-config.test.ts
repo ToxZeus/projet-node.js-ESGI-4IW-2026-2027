@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { Config } from './config.ts';
-import { validateConfig } from './validate-config.ts';
+import type { Config } from '../../src/config/config.ts';
+import { validateConfig } from '../../src/config/validate-config.ts';
 
 const validConfig: Config = {
   nodeEnv: 'test',

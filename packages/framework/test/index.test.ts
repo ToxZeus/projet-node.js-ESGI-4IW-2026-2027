@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { VERSION } from "./index.ts";
+import { VERSION } from "../src/index.ts";
 
 describe("framework", () => {
   it("expose sa version", () => {

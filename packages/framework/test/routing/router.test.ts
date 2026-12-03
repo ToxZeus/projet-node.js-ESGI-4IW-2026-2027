@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { json } from './response.ts';
-import type { RouteDefinition, RouteNode } from './router.ts';
-import { addRoute, createRouteNode, findRoute } from './router.ts';
+import { json } from '../../src/http/response.ts';
+import type { RouteDefinition, RouteNode } from '../../src/routing/router.ts';
+import { addRoute, createRouteNode, findRoute } from '../../src/routing/router.ts';
 
 const controller = () => json(null);
 

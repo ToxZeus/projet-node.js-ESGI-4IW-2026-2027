@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { ParamSegment } from './pattern.ts';
-import { compilePattern, matchParam, splitPath } from './pattern.ts';
+import type { ParamSegment } from '../../src/routing/pattern.ts';
+import { compilePattern, matchParam, splitPath } from '../../src/routing/pattern.ts';
 
 const compileParam = (pattern: string): ParamSegment => {
   const segment = compilePattern(pattern)[0];

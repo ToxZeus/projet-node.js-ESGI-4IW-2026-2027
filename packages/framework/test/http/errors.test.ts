@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { HttpError, toErrorBody } from './errors.ts';
+import { HttpError, toErrorBody } from '../../src/http/errors.ts';
 
 describe('HttpError', () => {
   it('garde le statut, le code et le message', () => {

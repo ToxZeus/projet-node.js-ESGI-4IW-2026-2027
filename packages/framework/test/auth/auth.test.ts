@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import jwt from 'jsonwebtoken';
-import { comparePassword, hashPassword, signToken, verifyToken } from './auth.ts';
+import { comparePassword, hashPassword, signToken, verifyToken } from '../../src/auth/auth.ts';
 
 const SECRET = 'secret-de-test';
 

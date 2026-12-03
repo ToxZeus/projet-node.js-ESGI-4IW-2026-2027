@@ -1,8 +1,8 @@
 import { createServer } from 'node:http';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { describe, expect, it } from 'vitest';
-import type { Context } from './context.ts';
-import { createContext } from './context.ts';
+import type { Context } from '../../src/http/context.ts';
+import { createContext } from '../../src/http/context.ts';
 
 const callServer = async (
   path: string,
