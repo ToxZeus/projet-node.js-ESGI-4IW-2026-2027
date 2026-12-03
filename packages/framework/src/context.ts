@@ -1,0 +1,26 @@
+import type { IncomingMessage, ServerResponse } from 'node:http';
+import type { TokenPayload } from './auth.ts';
+import type { Query } from './query.ts';
+import { parseQuery } from './query.ts';
+
+export interface Context {
+  request: IncomingMessage;
+  response: ServerResponse;
+  params: Record<string, string>;
+  query: Query;
+  user: TokenPayload | null;
+}
+
+export const createContext = (
+  request: IncomingMessage,
+  response: ServerResponse,
+  params: Record<string, string> = {},
+): Context => {
+  return {
+    request,
+    response,
+    params,
+    query: parseQuery(request.url ?? '/'),
+    user: null,
+  };
+};
