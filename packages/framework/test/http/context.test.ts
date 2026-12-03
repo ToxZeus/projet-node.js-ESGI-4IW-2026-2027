@@ -59,10 +59,10 @@ describe('createContext', () => {
   it('a des valeurs vides par défaut', async () => {
     const body = await callServer('/', (request, response) => {
       const ctx = createContext(request, response);
-      response.end(JSON.stringify({ params: ctx.params, query: ctx.query, user: ctx.user, route: ctx.route }));
+      response.end(JSON.stringify({ params: ctx.params, query: ctx.query, user: ctx.user, route: ctx.route, body: ctx.body }));
     });
 
-    expect(body).toEqual({ params: {}, query: {}, user: null, route: null });
+    expect(body).toEqual({ params: {}, query: {}, user: null, route: null, body: null });
   });
 
   it('se décompose dans un contrôleur', async () => {

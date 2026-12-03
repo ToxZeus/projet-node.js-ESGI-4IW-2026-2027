@@ -11,6 +11,7 @@ export interface Context {
   query: Query;
   user: TokenPayload | null;
   route: RouteDefinition | null;
+  body: unknown;
 }
 
 export const createContext = (
@@ -25,5 +26,6 @@ export const createContext = (
     query: parseQuery(request.url ?? '/'),
     user: null,
     route: null,
+    body: null,
   };
 };
