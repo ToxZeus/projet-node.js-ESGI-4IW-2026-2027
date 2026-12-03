@@ -5,10 +5,16 @@ import type { HttpResponse } from './response.ts';
 
 export type Controller = (ctx: Context) => HttpResponse | Promise<HttpResponse>;
 
+export type Next = () => Promise<void>;
+
+export type Middleware = (ctx: Context, next: Next) => Promise<void>;
+
 export interface RouteDefinition {
   method: string;
   path: string;
   controller: Controller;
+  name: string | null;
+  middlewares: Middleware[];
 }
 
 interface ParamChild {
