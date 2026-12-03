@@ -2,6 +2,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { TokenPayload } from '../auth/auth.ts';
 import type { Query } from './query.ts';
 import { parseQuery } from './query.ts';
+import type { RouteDefinition } from '../routing/router.ts';
 
 export interface Context {
   request: IncomingMessage;
@@ -9,6 +10,7 @@ export interface Context {
   params: Record<string, string>;
   query: Query;
   user: TokenPayload | null;
+  route: RouteDefinition | null;
 }
 
 export const createContext = (
@@ -22,5 +24,6 @@ export const createContext = (
     params,
     query: parseQuery(request.url ?? '/'),
     user: null,
+    route: null,
   };
 };
