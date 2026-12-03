@@ -14,3 +14,4 @@ export * from './routing/pipeline.ts';
 export * from './middlewares/auth-middleware.ts';
 export * from './http/body.ts';
 export * from './middlewares/security-headers.ts';
+export * from './middlewares/rate-limit.ts';
