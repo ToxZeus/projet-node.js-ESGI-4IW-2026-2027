@@ -6,3 +6,4 @@ export * from './query.ts';
 export * from './validate-config.ts';
 export * from './context.ts';
 export * from './response.ts';
+export * from './pattern.ts';
