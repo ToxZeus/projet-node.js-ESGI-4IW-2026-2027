@@ -8,7 +8,7 @@ const controller = () => json(null);
 const createTree = (routes: string[][]): RouteNode => {
   const root = createRouteNode();
   for (const [method, path] of routes) {
-    addRoute(root, { method, path, controller, name: null, middlewares: [] });
+    addRoute(root, { method, path, version: 'v1', controller, name: null, middlewares: [] });
   }
   return root;
 };

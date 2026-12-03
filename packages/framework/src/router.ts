@@ -12,6 +12,7 @@ export type Middleware = (ctx: Context, next: Next) => Promise<void>;
 export interface RouteDefinition {
   method: string;
   path: string;
+  version: string;
   controller: Controller;
   name: string | null;
   middlewares: Middleware[];

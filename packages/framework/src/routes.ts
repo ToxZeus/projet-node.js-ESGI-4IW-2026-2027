@@ -5,6 +5,7 @@ export interface GroupOptions {
   prefix?: string;
   middlewares?: Middleware[];
   name?: string;
+  version?: string;
 }
 
 export interface PendingRoute {
@@ -16,11 +17,13 @@ interface Group {
   prefix: string;
   middlewares: Middleware[];
   name: string;
+  version: string;
 }
 
 let root = createRouteNode();
 let names = new Map<string, RouteDefinition>();
 let groups: Group[] = [];
+let defaultVersion = 'v1';
 
 const joinPath = (prefix: string, path: string): string => {
   const joined = prefix + path;
@@ -33,17 +36,22 @@ const joinPath = (prefix: string, path: string): string => {
 const register = (method: string, path: string, controller: Controller): PendingRoute => {
   let prefix = '';
   let namePrefix = '';
+  let version = defaultVersion;
   const middlewares: Middleware[] = [];
 
   for (const group of groups) {
     prefix += group.prefix;
     namePrefix += group.name;
     middlewares.push(...group.middlewares);
+    if (group.version !== '') {
+      version = group.version;
+    }
   }
 
   const route: RouteDefinition = {
     method,
-    path: joinPath(prefix, path),
+    path: joinPath(`/${version}${prefix}`, path),
+    version,
     controller,
     name: null,
     middlewares,
@@ -90,9 +98,13 @@ export const Route = {
       prefix: options.prefix ?? '',
       middlewares: options.middlewares ?? [],
       name: options.name ?? '',
+      version: options.version ?? '',
     });
     callback();
     groups.pop();
+  },
+  setDefaultVersion: (version: string): void => {
+    defaultVersion = version;
   },
   find: (method: string, path: string): RouteMatch => {
     return findRoute(root, method, path);
@@ -104,5 +116,6 @@ export const Route = {
     root = createRouteNode();
     names = new Map();
     groups = [];
+    defaultVersion = 'v1';
   },
 };
