@@ -20,3 +20,4 @@ export * from './db/query-builder.ts';
 export * from './middlewares/cors.ts';
 export * from './middlewares/logger.ts';
 export * from './validation/schema.ts';
+export * from './kernel/kernel.ts';
