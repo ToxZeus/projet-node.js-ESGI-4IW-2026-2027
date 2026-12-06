@@ -1,6 +1,8 @@
 import type { DatabaseClient } from './pool.ts';
 
 export type WhereOperator = '=' | '!=' | '<' | '<=' | '>' | '>=' | 'LIKE' | 'ILIKE';
+export type JoinType = 'INNER' | 'LEFT' | 'RIGHT';
+export type AggregateFunction = 'COUNT' | 'SUM' | 'AVG' | 'MIN' | 'MAX';
 export type SortDirection = 'ASC' | 'DESC';
 
 export interface CompiledQuery {
@@ -8,13 +10,26 @@ export interface CompiledQuery {
   values: unknown[];
 }
 
-export interface WhereClause {
+interface WhereClause {
   kind: 'compare' | 'in' | 'null';
   column: string;
   operator?: WhereOperator;
   value?: unknown;
   values?: unknown[];
   not?: boolean;
+}
+
+interface JoinClause {
+  type: JoinType;
+  table: string;
+  leftColumn: string;
+  rightColumn: string;
+}
+
+interface AggregateClause {
+  fn: AggregateFunction;
+  column: string;
+  alias: string | null;
 }
 
 interface OrderClause {
@@ -25,16 +40,18 @@ interface OrderClause {
 const identifierRegex = /^[a-zA-Z_][a-zA-Z0-9_]*(\.[a-zA-Z_][a-zA-Z0-9_]*)?$/;
 const simpleIdentifierRegex = /^[a-zA-Z_][a-zA-Z0-9_]*$/;
 
-export const allowedOperators = new Set<WhereOperator>(['=', '!=', '<', '<=', '>', '>=', 'LIKE', 'ILIKE']);
+const allowedOperators = new Set<WhereOperator>(['=', '!=', '<', '<=', '>', '>=', 'LIKE', 'ILIKE']);
+const allowedJoinTypes = new Set<JoinType>(['INNER', 'LEFT', 'RIGHT']);
+const allowedAggregates = new Set<AggregateFunction>(['COUNT', 'SUM', 'AVG', 'MIN', 'MAX']);
 
-export const assertIdentifier = (value: string): string => {
+const assertIdentifier = (value: string): string => {
   if (!identifierRegex.test(value)) {
     throw new Error(`Identifiant SQL invalide : ${value}`);
   }
   return value;
 };
 
-export const assertSimpleIdentifier = (value: string): string => {
+const assertSimpleIdentifier = (value: string): string => {
   if (!simpleIdentifierRegex.test(value)) {
     throw new Error(`Identifiant SQL invalide : ${value}`);
   }
@@ -48,7 +65,7 @@ const assertNonNegativeInt = (value: number, label: string): number => {
   return value;
 };
 
-export const buildWhereSql = (clauses: WhereClause[], values: unknown[]): string => {
+const buildWhereSql = (clauses: WhereClause[], values: unknown[]): string => {
   if (clauses.length === 0) {
     return '';
   }
@@ -78,11 +95,21 @@ export const buildWhereSql = (clauses: WhereClause[], values: unknown[]): string
   return ` WHERE ${parts.join(' AND ')}`;
 };
 
+const buildReturningSql = (columns: string[]): string => {
+  if (columns.length === 0) {
+    return '';
+  }
+  return ` RETURNING ${columns.join(', ')}`;
+};
+
 export interface SelectQuery<T> {
   select: (...columns: string[]) => SelectQuery<T>;
+  aggregate: (fn: AggregateFunction, column: string, alias?: string) => SelectQuery<T>;
+  join: (table: string, leftColumn: string, rightColumn: string, type?: JoinType) => SelectQuery<T>;
   where: (column: string, operator: WhereOperator, value: unknown) => SelectQuery<T>;
   whereIn: (column: string, list: unknown[]) => SelectQuery<T>;
   whereNull: (column: string, not?: boolean) => SelectQuery<T>;
+  groupBy: (...columns: string[]) => SelectQuery<T>;
   orderBy: (column: string, direction: SortDirection, allowedColumns: readonly string[]) => SelectQuery<T>;
   limit: (value: number) => SelectQuery<T>;
   offset: (value: number) => SelectQuery<T>;
@@ -91,10 +118,26 @@ export interface SelectQuery<T> {
   first: (client: DatabaseClient) => Promise<T | null>;
 }
 
+export interface MutationQuery<T> {
+  returning: (...columns: string[]) => MutationQuery<T>;
+  toSql: () => CompiledQuery;
+  execute: (client: DatabaseClient) => Promise<T[]>;
+}
+
+export interface ConditionalMutationQuery<T> extends MutationQuery<T> {
+  where: (column: string, operator: WhereOperator, value: unknown) => ConditionalMutationQuery<T>;
+  whereIn: (column: string, list: unknown[]) => ConditionalMutationQuery<T>;
+  whereNull: (column: string, not?: boolean) => ConditionalMutationQuery<T>;
+  returning: (...columns: string[]) => ConditionalMutationQuery<T>;
+}
+
 export const from = <T = Record<string, unknown>>(table: string): SelectQuery<T> => {
   const tableName = assertSimpleIdentifier(table);
   const selectedColumns: string[] = [];
+  const aggregates: AggregateClause[] = [];
+  const joins: JoinClause[] = [];
   const wheres: WhereClause[] = [];
+  const groupColumns: string[] = [];
   const orders: OrderClause[] = [];
   let limitValue: number | null = null;
   let offsetValue: number | null = null;
@@ -104,6 +147,27 @@ export const from = <T = Record<string, unknown>>(table: string): SelectQuery<T>
       for (const col of columns) {
         selectedColumns.push(assertIdentifier(col));
       }
+      return builder;
+    },
+    aggregate: (fn, column, alias) => {
+      if (!allowedAggregates.has(fn)) {
+        throw new Error(`Fonction d'agrégation invalide : ${fn}`);
+      }
+      const targetCol = column === '*' ? '*' : assertIdentifier(column);
+      const targetAlias = alias !== undefined ? assertSimpleIdentifier(alias) : null;
+      aggregates.push({ fn, column: targetCol, alias: targetAlias });
+      return builder;
+    },
+    join: (joinTable, leftColumn, rightColumn, type = 'INNER') => {
+      if (!allowedJoinTypes.has(type)) {
+        throw new Error(`Type de jointure invalide : ${type}`);
+      }
+      joins.push({
+        type,
+        table: assertSimpleIdentifier(joinTable),
+        leftColumn: assertIdentifier(leftColumn),
+        rightColumn: assertIdentifier(rightColumn),
+      });
       return builder;
     },
     where: (column, operator, value) => {
@@ -119,6 +183,12 @@ export const from = <T = Record<string, unknown>>(table: string): SelectQuery<T>
     },
     whereNull: (column, not = false) => {
       wheres.push({ kind: 'null', column: assertIdentifier(column), not });
+      return builder;
+    },
+    groupBy: (...columns) => {
+      for (const col of columns) {
+        groupColumns.push(assertIdentifier(col));
+      }
       return builder;
     },
     orderBy: (column, direction, allowedColumns) => {
@@ -141,10 +211,24 @@ export const from = <T = Record<string, unknown>>(table: string): SelectQuery<T>
     },
     toSql: () => {
       const values: unknown[] = [];
-      const projection = selectedColumns.length > 0 ? selectedColumns.join(', ') : '*';
+      const selectParts = [...selectedColumns];
+      for (const agg of aggregates) {
+        const expr = `${agg.fn}(${agg.column})`;
+        selectParts.push(agg.alias !== null ? `${expr} AS ${agg.alias}` : expr);
+      }
+
+      const projection = selectParts.length > 0 ? selectParts.join(', ') : '*';
       let text = `SELECT ${projection} FROM ${tableName}`;
 
+      for (const j of joins) {
+        text += ` ${j.type} JOIN ${j.table} ON ${j.leftColumn} = ${j.rightColumn}`;
+      }
+
       text += buildWhereSql(wheres, values);
+
+      if (groupColumns.length > 0) {
+        text += ` GROUP BY ${groupColumns.join(', ')}`;
+      }
 
       if (orders.length > 0) {
         const orderParts = orders.map((o) => `${o.column} ${o.direction}`);
@@ -171,6 +255,155 @@ export const from = <T = Record<string, unknown>>(table: string): SelectQuery<T>
     first: async (client) => {
       const rows = await builder.execute(client);
       return rows[0] ?? null;
+    },
+  };
+
+  return builder;
+};
+
+export const insertInto = <T = Record<string, unknown>>(
+  table: string,
+  data: Record<string, unknown>,
+): MutationQuery<T> => {
+  const tableName = assertSimpleIdentifier(table);
+  const entries = Object.entries(data);
+  if (entries.length === 0) {
+    throw new Error('INSERT nécessite au moins une colonne');
+  }
+
+  const columns: string[] = [];
+  const rawValues: unknown[] = [];
+  for (const [key, value] of entries) {
+    columns.push(assertSimpleIdentifier(key));
+    rawValues.push(value);
+  }
+
+  const returningColumns: string[] = [];
+
+  const builder: MutationQuery<T> = {
+    returning: (...cols) => {
+      for (const col of cols) {
+        returningColumns.push(assertIdentifier(col));
+      }
+      return builder;
+    },
+    toSql: () => {
+      const placeholders = rawValues.map((_, index) => `$${index + 1}`);
+      const text =
+        `INSERT INTO ${tableName} (${columns.join(', ')}) VALUES (${placeholders.join(', ')})` +
+        buildReturningSql(returningColumns);
+      return { text, values: [...rawValues] };
+    },
+    execute: async (client) => {
+      const { text, values } = builder.toSql();
+      const result = await client.query<T>(text, values);
+      return result.rows;
+    },
+  };
+
+  return builder;
+};
+
+export const updateTable = <T = Record<string, unknown>>(
+  table: string,
+  data: Record<string, unknown>,
+): ConditionalMutationQuery<T> => {
+  const tableName = assertSimpleIdentifier(table);
+  const entries = Object.entries(data);
+  if (entries.length === 0) {
+    throw new Error('UPDATE nécessite au moins une colonne');
+  }
+
+  const columns: string[] = [];
+  const rawValues: unknown[] = [];
+  for (const [key, value] of entries) {
+    columns.push(assertSimpleIdentifier(key));
+    rawValues.push(value);
+  }
+
+  const wheres: WhereClause[] = [];
+  const returningColumns: string[] = [];
+
+  const builder: ConditionalMutationQuery<T> = {
+    where: (column, operator, value) => {
+      if (!allowedOperators.has(operator)) {
+        throw new Error(`Opérateur SQL invalide : ${operator}`);
+      }
+      wheres.push({ kind: 'compare', column: assertIdentifier(column), operator, value });
+      return builder;
+    },
+    whereIn: (column, list) => {
+      wheres.push({ kind: 'in', column: assertIdentifier(column), values: list });
+      return builder;
+    },
+    whereNull: (column, not = false) => {
+      wheres.push({ kind: 'null', column: assertIdentifier(column), not });
+      return builder;
+    },
+    returning: (...cols) => {
+      for (const col of cols) {
+        returningColumns.push(assertIdentifier(col));
+      }
+      return builder;
+    },
+    toSql: () => {
+      const values: unknown[] = [...rawValues];
+      const sets = columns.map((col, index) => `${col} = $${index + 1}`);
+      const text =
+        `UPDATE ${tableName} SET ${sets.join(', ')}` +
+        buildWhereSql(wheres, values) +
+        buildReturningSql(returningColumns);
+      return { text, values };
+    },
+    execute: async (client) => {
+      const { text, values } = builder.toSql();
+      const result = await client.query<T>(text, values);
+      return result.rows;
+    },
+  };
+
+  return builder;
+};
+
+export const deleteFrom = <T = Record<string, unknown>>(table: string): ConditionalMutationQuery<T> => {
+  const tableName = assertSimpleIdentifier(table);
+  const wheres: WhereClause[] = [];
+  const returningColumns: string[] = [];
+
+  const builder: ConditionalMutationQuery<T> = {
+    where: (column, operator, value) => {
+      if (!allowedOperators.has(operator)) {
+        throw new Error(`Opérateur SQL invalide : ${operator}`);
+      }
+      wheres.push({ kind: 'compare', column: assertIdentifier(column), operator, value });
+      return builder;
+    },
+    whereIn: (column, list) => {
+      wheres.push({ kind: 'in', column: assertIdentifier(column), values: list });
+      return builder;
+    },
+    whereNull: (column, not = false) => {
+      wheres.push({ kind: 'null', column: assertIdentifier(column), not });
+      return builder;
+    },
+    returning: (...cols) => {
+      for (const col of cols) {
+        returningColumns.push(assertIdentifier(col));
+      }
+      return builder;
+    },
+    toSql: () => {
+      const values: unknown[] = [];
+      const text =
+        `DELETE FROM ${tableName}` +
+        buildWhereSql(wheres, values) +
+        buildReturningSql(returningColumns);
+      return { text, values };
+    },
+    execute: async (client) => {
+      const { text, values } = builder.toSql();
+      const result = await client.query<T>(text, values);
+      return result.rows;
     },
   };
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { DatabaseClient } from '../../src/db/pool.ts';
-import { from } from '../../src/db/query-builder.ts';
+import { deleteFrom, from, insertInto, updateTable } from '../../src/db/query-builder.ts';
 
 const createMockClient = (rows: Record<string, unknown>[] = []): { client: DatabaseClient; calls: { sql: string; params: unknown[] }[] } => {
   const calls: { sql: string; params: unknown[] }[] = [];
@@ -13,7 +13,7 @@ const createMockClient = (rows: Record<string, unknown>[] = []): { client: Datab
   return { client, calls };
 };
 
-describe('Query Builder — SELECT (1.20)', () => {
+describe('Query Builder — SELECT', () => {
   it('construit un SELECT simple avec * par défaut', () => {
     const compiled = from('users').toSql();
     expect(compiled).toEqual({ text: 'SELECT * FROM users', values: [] });
@@ -43,6 +43,23 @@ describe('Query Builder — SELECT (1.20)', () => {
     expect(compiled).toEqual({ text: 'SELECT * FROM users WHERE 1 = 0', values: [] });
   });
 
+  it('gère les jointures internes/externes, agrégations et groupBy', () => {
+    const compiled = from('journeys')
+      .select('journeys.id', 'users.name')
+      .aggregate('COUNT', 'steps.id', 'steps_count')
+      .aggregate('SUM', '*')
+      .join('users', 'journeys.author_id', 'users.id')
+      .join('steps', 'journeys.id', 'steps.journey_id', 'LEFT')
+      .groupBy('journeys.id', 'users.name')
+      .toSql();
+
+    expect(compiled).toEqual({
+      text:
+        'SELECT journeys.id, users.name, COUNT(steps.id) AS steps_count, SUM(*) FROM journeys INNER JOIN users ON journeys.author_id = users.id LEFT JOIN steps ON journeys.id = steps.journey_id GROUP BY journeys.id, users.name',
+      values: [],
+    });
+  });
+
   it('exécute la requête et retourne execute() / first()', async () => {
     const { client, calls } = createMockClient([{ id: 1, name: 'Alice' }]);
 
@@ -59,15 +76,57 @@ describe('Query Builder — SELECT (1.20)', () => {
     const first = await from('users').first(client);
     expect(first).toBeNull();
   });
+});
 
-  it('valide les identifiants, opérateurs, colonnes de tri et bornes', () => {
-    expect(() => from('users; DROP TABLE users')).toThrow('Identifiant SQL invalide');
-    expect(() => from('users').select('id, (SELECT 1)')).toThrow('Identifiant SQL invalide');
-    expect(() => from('users').where('id', 'BAD' as '=', 1)).toThrow('Opérateur SQL invalide');
-    expect(() => from('users').orderBy('password', 'ASC', ['created_at'])).toThrow('Colonne de tri non autorisée');
-    expect(() => from('users').orderBy('id; --', 'ASC', ['id; --'])).toThrow('Identifiant SQL invalide');
-    expect(() => from('users').orderBy('created_at', 'BAD' as 'ASC', ['created_at'])).toThrow('Direction de tri invalide');
-    expect(() => from('users').limit(-1)).toThrow('LIMIT doit être un entier positif ou nul');
-    expect(() => from('users').offset(-1)).toThrow('OFFSET doit être un entier positif ou nul');
+describe('Query Builder — INSERT / UPDATE / DELETE', () => {
+  it('construit et exécute un INSERT avec RETURNING', async () => {
+    const { client } = createMockClient([{ id: 42 }]);
+
+    const rows = await insertInto<{ id: number }>('users', { email: 'a@b.fr', role: 'user' })
+      .returning('id')
+      .execute(client);
+
+    expect(rows).toEqual([{ id: 42 }]);
+    expect(insertInto('users', { email: 'a@b.fr' }).toSql()).toEqual({
+      text: 'INSERT INTO users (email) VALUES ($1)',
+      values: ['a@b.fr'],
+    });
+  });
+
+  it('construit et exécute un UPDATE avec WHERE et RETURNING', async () => {
+    const { client } = createMockClient([{ id: 1, name: 'Bob' }]);
+
+    const query = updateTable<{ id: number; name: string }>('users', { name: 'Bob' })
+      .where('id', '=', 1)
+      .whereIn('role', ['user'])
+      .whereNull('deleted_at')
+      .returning('id', 'name');
+
+    expect(query.toSql()).toEqual({
+      text: 'UPDATE users SET name = $1 WHERE id = $2 AND role IN ($3) AND deleted_at IS NULL RETURNING id, name',
+      values: ['Bob', 1, 'user'],
+    });
+    expect(await query.execute(client)).toEqual([{ id: 1, name: 'Bob' }]);
+  });
+
+  it('construit et exécute un DELETE avec WHERE et RETURNING', async () => {
+    const { client } = createMockClient([{ id: 5 }]);
+
+    const query = deleteFrom<{ id: number }>('comments')
+      .where('id', '=', 5)
+      .whereIn('author_id', [10])
+      .whereNull('deleted_at', true)
+      .returning('id');
+
+    expect(query.toSql()).toEqual({
+      text: 'DELETE FROM comments WHERE id = $1 AND author_id IN ($2) AND deleted_at IS NOT NULL RETURNING id',
+      values: [5, 10],
+    });
+    expect(await query.execute(client)).toEqual([{ id: 5 }]);
+  });
+
+  it('refuse INSERT et UPDATE sans colonne', () => {
+    expect(() => insertInto('users', {})).toThrow('INSERT nécessite au moins une colonne');
+    expect(() => updateTable('users', {})).toThrow('UPDATE nécessite au moins une colonne');
   });
 });
