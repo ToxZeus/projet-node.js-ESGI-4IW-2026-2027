@@ -1,4 +1,4 @@
-import type { Server } from 'node:http';
+import type { Server, ServerResponse } from 'node:http';
 import { createServer } from 'node:http';
 import type { Config } from '../config/config.ts';
 import { validateConfig } from '../config/validate-config.ts';
@@ -12,6 +12,7 @@ export interface KernelOptions {
   config: Config;
   routes: () => void;
   middlewares?: Middleware[];
+  shutdownTimeoutMs?: number;
 }
 
 export interface ListenOptions {
@@ -35,7 +36,10 @@ export interface Kernel {
   start: (options?: ListenOptions) => Promise<ListenAddress>;
   stop: () => Promise<void>;
   onStop: (hook: StopHook) => void;
+  stopOnSignals: (signals?: NodeJS.Signals[]) => () => void;
 }
+
+const DEFAULT_SHUTDOWN_TIMEOUT_MS = 10_000;
 
 const listen = (server: Server, host: string, port: number): Promise<ListenAddress> => {
   return new Promise((resolve, reject) => {
@@ -53,9 +57,16 @@ const listen = (server: Server, host: string, port: number): Promise<ListenAddre
   });
 };
 
-const close = (server: Server): Promise<void> => {
+// Arrêt gracieux : le serveur refuse les nouvelles connexions, les requêtes en cours se terminent,
+// et les connexions encore ouvertes après le délai sont coupées.
+const close = (server: Server, timeoutMs: number): Promise<void> => {
   return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      server.closeAllConnections();
+    }, timeoutMs);
+
     server.close((error) => {
+      clearTimeout(timer);
       if (error !== undefined) {
         reject(error);
         return;
@@ -69,11 +80,13 @@ const close = (server: Server): Promise<void> => {
 export const createKernel = (options: KernelOptions): Kernel => {
   const { config, routes } = options;
   const middlewares = options.middlewares ?? [];
+  const shutdownTimeoutMs = options.shutdownTimeoutMs ?? DEFAULT_SHUTDOWN_TIMEOUT_MS;
   const production = config.nodeEnv === 'production';
   const hooks: StopHook[] = [];
 
   let db: DatabasePool | null = null;
   let server: Server | null = null;
+  const active = new Set<ServerResponse>();
 
   const boot = async (): Promise<void> => {
     if (db !== null) {
@@ -104,6 +117,10 @@ export const createKernel = (options: KernelOptions): Kernel => {
     await boot();
 
     const created = createServer((request, response) => {
+      active.add(response);
+      response.once('close', () => {
+        active.delete(response);
+      });
       void handleRequest(request, response, middlewares, production);
     });
 
@@ -116,18 +133,57 @@ export const createKernel = (options: KernelOptions): Kernel => {
     if (server !== null) {
       const current = server;
       server = null;
-      await close(current);
+      // Les réponses encore en cours ferment leur connexion au lieu de la garder ouverte (keep-alive),
+      // sinon l'arrêt attendrait que chaque client ferme la sienne.
+      for (const response of active) {
+        if (!response.headersSent) {
+          response.setHeader('Connection', 'close');
+        }
+      }
+      await close(current, shutdownTimeoutMs);
     }
 
-    for (const hook of hooks) {
-      await hook();
+    // La base est fermée même si un hook échoue, pour ne jamais laisser de connexion ouverte.
+    try {
+      for (const hook of hooks) {
+        await hook();
+      }
+    } finally {
+      if (db !== null) {
+        const current = db;
+        db = null;
+        await current.close();
+      }
+    }
+  };
+
+  // Au premier signal, arrêt gracieux puis fin naturelle du processus (boucle d'événements vide).
+  // Les écouteurs sont retirés aussitôt : un second signal garde son comportement par défaut et force l'arrêt.
+  const stopOnSignals = (signals: NodeJS.Signals[] = ['SIGTERM', 'SIGINT']): (() => void) => {
+    const remove = (): void => {
+      for (const signal of signals) {
+        process.off(signal, onSignal);
+      }
+    };
+
+    const onSignal = (): void => {
+      remove();
+      stop().then(
+        () => {
+          process.exitCode = 0;
+        },
+        (error: unknown) => {
+          console.error(error);
+          process.exitCode = 1;
+        },
+      );
+    };
+
+    for (const signal of signals) {
+      process.on(signal, onSignal);
     }
 
-    if (db !== null) {
-      const current = db;
-      db = null;
-      await current.close();
-    }
+    return remove;
   };
 
   return {
@@ -150,5 +206,6 @@ export const createKernel = (options: KernelOptions): Kernel => {
     onStop: (hook) => {
       hooks.push(hook);
     },
+    stopOnSignals,
   };
 };
