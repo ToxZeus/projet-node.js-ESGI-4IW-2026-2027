@@ -1,8 +1,9 @@
 import { createServer } from 'node:http';
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { Readable } from 'node:stream';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { HttpResponse } from '../../src/http/response.ts';
-import { html, json, registerFormat, resetFormats, respond, sendResponse, text, xml } from '../../src/http/response.ts';
+import { html, json, registerFormat, resetFormats, respond, sendResponse, stream, text, xml } from '../../src/http/response.ts';
 
 interface Result {
   status: number;
@@ -138,6 +139,58 @@ describe('sendResponse', () => {
 
     expect(result.status).toBe(200);
     expect(result.body).toBe('première');
+  });
+
+  it('envoie un flux avec son type de contenu et ses en-têtes', async () => {
+    const result = await callServer((_request, response) => {
+      sendResponse(response, stream(Readable.from(['morceau 1, ', 'morceau 2']), 'text/plain', 201, { 'X-Source': 'flux' }));
+    });
+
+    expect(result.status).toBe(201);
+    expect(result.headers.get('content-type')).toBe('text/plain');
+    expect(result.headers.get('x-source')).toBe('flux');
+    expect(result.body).toBe('morceau 1, morceau 2');
+  });
+
+  it('prépare une réponse en flux avec un statut 200 par défaut', () => {
+    const body = Readable.from([]);
+
+    expect(stream(body, 'image/png')).toEqual({ status: 200, format: 'stream', headers: { 'Content-Type': 'image/png' }, body });
+  });
+
+  it('coupe la réponse si le flux échoue en cours de lecture', async () => {
+    const failing = new Readable({
+      read() {
+        this.push('début');
+        this.destroy(new Error('lecture impossible'));
+      },
+    });
+
+    await expect(
+      callServer((_request, response) => {
+        sendResponse(response, stream(failing, 'text/plain'));
+      }),
+    ).rejects.toThrow();
+  });
+
+  it('ferme un flux qui ne peut plus être envoyé', async () => {
+    const afterEnd = Readable.from(['inutile']);
+    const afterHeaders = Readable.from(['inutile']);
+
+    const ended = await callServer((_request, response) => {
+      response.end('déjà envoyée');
+      sendResponse(response, stream(afterEnd, 'text/plain'));
+    });
+    const started = await callServer((_request, response) => {
+      response.writeHead(200, { 'Content-Type': 'text/plain' });
+      response.write('flux manuel');
+      sendResponse(response, stream(afterHeaders, 'text/plain'));
+    });
+
+    expect(ended.body).toBe('déjà envoyée');
+    expect(started.body).toBe('flux manuel');
+    expect(afterEnd.destroyed).toBe(true);
+    expect(afterHeaders.destroyed).toBe(true);
   });
 
   it('termine sans réécrire les en-têtes une réponse dont les en-têtes sont déjà partis', async () => {

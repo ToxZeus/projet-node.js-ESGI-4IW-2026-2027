@@ -1,4 +1,5 @@
 import type { ServerResponse } from 'node:http';
+import { pipeline, Readable } from 'node:stream';
 
 export interface HttpResponse {
   status: number;
@@ -59,14 +60,34 @@ export const xml = (body: string, status: number = 200): HttpResponse => {
   return respond(body, status, 'xml');
 };
 
+// Réponse en flux (fichier, et plus tard événements) : le corps est transmis morceau par morceau,
+// sans être chargé en mémoire. Le type de contenu est fourni par l'appelant.
+export const stream = (
+  body: Readable,
+  contentType: string,
+  status: number = 200,
+  headers: Record<string, string> = {},
+): HttpResponse => {
+  return { status, format: 'stream', headers: { ...headers, 'Content-Type': contentType }, body };
+};
+
 export const sendResponse = (response: ServerResponse, result: HttpResponse): void => {
-  if (response.writableEnded) {
+  if (response.writableEnded || response.headersSent) {
+    // Un flux qui ne sera jamais envoyé est fermé, pour libérer sa ressource (descripteur de fichier...).
+    if (result.body instanceof Readable) {
+      result.body.destroy();
+    }
+    // En-têtes déjà envoyés (flux écrit à la main) : on ne peut plus changer la réponse, on la termine seulement.
+    if (!response.writableEnded) {
+      response.end();
+    }
     return;
   }
 
-  // En-têtes déjà envoyés (flux écrit à la main) : on ne peut plus changer la réponse, on la termine seulement.
-  if (response.headersSent) {
-    response.end();
+  if (result.body instanceof Readable) {
+    response.writeHead(result.status, result.headers);
+    // En cas d'erreur de lecture ou de client parti, pipeline détruit les deux flux : rien ne fuit.
+    pipeline(result.body, response, () => {});
     return;
   }
 
