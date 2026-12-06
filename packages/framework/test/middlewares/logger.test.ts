@@ -72,6 +72,19 @@ describe('logger', () => {
     expect(entries[1].routeName).toBeNull();
   });
 
+  it('journalise le statut final quand une erreur est levée dans la chaîne', async () => {
+    const entries: LogEntry[] = [];
+    Route.get('/prive', () => {
+      throw new HttpError(401, 'UNAUTHORIZED', 'Jeton absent');
+    }).name('prive');
+
+    const status = await callServer(logger((entry) => entries.push(entry)), '/v1/prive');
+
+    expect(status).toBe(401);
+    expect(entries).toHaveLength(1);
+    expect(entries[0]).toMatchObject({ status: 401, routeName: 'prive' });
+  });
+
   it('utilise console.log par défaut si aucun writer n\'est fourni', async () => {
     const spy = vi.spyOn(console, 'log').mockImplementation(() => {});
     Route.get('/ping', () => json({ ok: true }));
