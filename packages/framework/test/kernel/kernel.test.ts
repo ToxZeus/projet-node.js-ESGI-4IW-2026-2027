@@ -378,6 +378,78 @@ describe('createKernel', () => {
     });
   });
 
+  describe('routes d’état et de métriques', () => {
+    const startKernel = async (): Promise<string> => {
+      const kernel = track(
+        createKernel({
+          config: makeConfig(),
+          routes: () => {
+            Route.get('/ping', () => json({ pong: true }));
+          },
+        }),
+      );
+      const address = await kernel.start({ port: 0 });
+      return `http://${address.host}:${address.port}`;
+    };
+
+    it('déclare des routes nommées dans la version par défaut', async () => {
+      await startKernel();
+
+      expect(Route.named('health')?.path).toBe('/v1/health');
+      expect(Route.named('metrics')?.path).toBe('/v1/metrics');
+    });
+
+    it('répond 200 quand la base est joignable', async () => {
+      const base = await startKernel();
+      mockQuery.mockClear();
+
+      const response = await fetch(`${base}/v1/health`);
+
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({ status: 'ok', database: 'ok' });
+      expect(mockQuery).toHaveBeenCalledWith('SELECT 1');
+    });
+
+    it('répond 503 au format d’erreur unique quand la base est injoignable', async () => {
+      const base = await startKernel();
+      mockQuery.mockRejectedValueOnce(new Error('connexion perdue'));
+
+      const response = await fetch(`${base}/v1/health`);
+
+      expect(response.status).toBe(503);
+      expect(await response.json()).toEqual({
+        error: { code: 'SERVICE_UNAVAILABLE', message: 'Base de données indisponible', details: null },
+      });
+    });
+
+    it('expose les compteurs de requêtes, y compris les erreurs du routeur', async () => {
+      const base = await startKernel();
+      await (await fetch(`${base}/v1/ping`)).text();
+      await (await fetch(`${base}/v1/ping`)).text();
+      await (await fetch(`${base}/v1/inconnue`)).text();
+
+      const response = await fetch(`${base}/v1/metrics`);
+      const body: unknown = await response.json();
+
+      expect(response.status).toBe(200);
+      expect(body).toMatchObject({
+        requests: { total: 3, inFlight: 1, byStatus: { '200': 2, '404': 1 } },
+      });
+    });
+
+    it('remet les métriques à zéro à chaque démarrage', async () => {
+      const kernel = track(createKernel({ config: makeConfig(), routes: () => {} }));
+      const first = await kernel.start({ port: 0 });
+      await (await fetch(`http://${first.host}:${first.port}/v1/health`)).text();
+      await kernel.stop();
+
+      const second = await kernel.start({ port: 0 });
+      const response = await fetch(`http://${second.host}:${second.port}/v1/metrics`);
+
+      expect(await response.json()).toMatchObject({ requests: { total: 0, inFlight: 1, byStatus: {} } });
+    });
+  });
+
   describe('stopOnSignals', () => {
     afterEach(() => {
       process.exitCode = undefined;

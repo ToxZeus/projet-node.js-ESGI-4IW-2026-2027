@@ -4,6 +4,10 @@ import type { Config } from '../config/config.ts';
 import { validateConfig } from '../config/validate-config.ts';
 import type { DatabasePool } from '../db/pool.ts';
 import { createPool } from '../db/pool.ts';
+import { HttpError } from '../http/errors.ts';
+import type { HttpResponse } from '../http/response.ts';
+import { json } from '../http/response.ts';
+import { createMetrics } from './metrics.ts';
 import { handleRequest } from '../routing/pipeline.ts';
 import type { Middleware } from '../routing/router.ts';
 import { Route } from '../routing/routes.ts';
@@ -87,6 +91,24 @@ export const createKernel = (options: KernelOptions): Kernel => {
   let db: DatabasePool | null = null;
   let server: Server | null = null;
   const active = new Set<ServerResponse>();
+  const metrics = createMetrics();
+
+  const requireDb = (): DatabasePool => {
+    if (db === null) {
+      throw new Error("La base de données n'est pas ouverte : appeler boot() ou start() avant");
+    }
+    return db;
+  };
+
+  // Route d'état : l'API répond et la base est joignable (utilisée par le healthcheck du conteneur).
+  const health = async (): Promise<HttpResponse> => {
+    try {
+      await requireDb().query('SELECT 1');
+    } catch {
+      throw new HttpError(503, 'SERVICE_UNAVAILABLE', 'Base de données indisponible');
+    }
+    return json({ status: 'ok', database: 'ok' });
+  };
 
   const boot = async (): Promise<void> => {
     if (db !== null) {
@@ -98,6 +120,8 @@ export const createKernel = (options: KernelOptions): Kernel => {
     Route.clear();
     Route.setDefaultVersion(config.apiDefaultVersion);
     routes();
+    Route.get('/health', health).name('health');
+    Route.get('/metrics', () => json(metrics.snapshot())).name('metrics');
 
     const pool = createPool(config.databaseUrl);
     try {
@@ -116,7 +140,9 @@ export const createKernel = (options: KernelOptions): Kernel => {
 
     await boot();
 
+    metrics.reset();
     const created = createServer((request, response) => {
+      metrics.track(response);
       active.add(response);
       response.once('close', () => {
         active.delete(response);
@@ -189,10 +215,7 @@ export const createKernel = (options: KernelOptions): Kernel => {
   return {
     config,
     get db(): DatabasePool {
-      if (db === null) {
-        throw new Error("La base de données n'est pas ouverte : appeler boot() ou start() avant");
-      }
-      return db;
+      return requireDb();
     },
     get booted(): boolean {
       return db !== null;
