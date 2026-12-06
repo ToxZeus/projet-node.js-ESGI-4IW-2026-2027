@@ -130,3 +130,49 @@ describe('Query Builder — INSERT / UPDATE / DELETE', () => {
     expect(() => updateTable('users', {})).toThrow('UPDATE nécessite au moins une colonne');
   });
 });
+
+describe('Query Builder — Sécurité et tentatives d\'injection (1.22)', () => {
+  it('lie toujours les valeurs suspectes dans les paramètres ($n)', () => {
+    const payload = "'; DROP TABLE users; --";
+    const compiled = from('users').where('email', '=', payload).toSql();
+
+    expect(compiled.text).toBe('SELECT * FROM users WHERE email = $1');
+    expect(compiled.values).toEqual([payload]);
+  });
+
+  it('rejette les injections dans les noms de table et de colonne', () => {
+    expect(() => from('users; DROP TABLE users')).toThrow('Identifiant SQL invalide');
+    expect(() => from('users').select('id, (SELECT password FROM users)')).toThrow('Identifiant SQL invalide');
+    expect(() => from('users').where('id = 1 OR 1=1 --', '=', 1)).toThrow('Identifiant SQL invalide');
+    expect(() => from('users').aggregate('COUNT', 'id', 'total; --')).toThrow('Identifiant SQL invalide');
+    expect(() => insertInto('users', { 'name); DROP TABLE users; --': 'x' })).toThrow('Identifiant SQL invalide');
+  });
+
+  it('rejette les colonnes de tri non autorisées et directions invalides', () => {
+    expect(() => from('users').orderBy('password_hash', 'ASC', ['created_at', 'name'])).toThrow(
+      'Colonne de tri non autorisée',
+    );
+    expect(() => from('users').orderBy('id; DROP TABLE users', 'ASC', ['id; DROP TABLE users'])).toThrow(
+      'Identifiant SQL invalide',
+    );
+    expect(() =>
+      from('users').orderBy('created_at', 'ASC; DROP TABLE users' as 'ASC', ['created_at']),
+    ).toThrow('Direction de tri invalide');
+  });
+
+  it('rejette les opérateurs, agrégations et jointures non autorisés', () => {
+    expect(() => from('users').where('id', 'OR 1=1 =' as '=', 1)).toThrow('Opérateur SQL invalide');
+    expect(() => updateTable('users', { name: 'a' }).where('id', 'BAD' as '=', 1)).toThrow('Opérateur SQL invalide');
+    expect(() => deleteFrom('users').where('id', 'BAD' as '=', 1)).toThrow('Opérateur SQL invalide');
+    expect(() => from('users').aggregate('PG_SLEEP' as 'COUNT', '*')).toThrow("Fonction d'agrégation invalide");
+    expect(() => from('users').join('roles', 'users.role_id', 'roles.id', 'CROSS' as 'INNER')).toThrow(
+      'Type de jointure invalide',
+    );
+  });
+
+  it('rejette les valeurs limit et offset invalides', () => {
+    expect(() => from('users').limit(-1)).toThrow('LIMIT doit être un entier positif ou nul');
+    expect(() => from('users').limit(1.5)).toThrow('LIMIT doit être un entier positif ou nul');
+    expect(() => from('users').offset(-5)).toThrow('OFFSET doit être un entier positif ou nul');
+  });
+});
