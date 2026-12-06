@@ -20,9 +20,9 @@ export const logger = (writer: LogWriter = defaultWriter): Middleware => {
   return async (ctx, next) => {
     const start = performance.now();
 
-    try {
-      await next();
-    } finally {
+    // Journalisé à la fermeture de la réponse : une erreur levée dans la chaîne n'est transformée
+    // en réponse (401, 404, 500...) qu'après le retour de next(), le statut n'est définitif qu'ici.
+    ctx.response.once('close', () => {
       const durationMs = Math.round((performance.now() - start) * 100) / 100;
       const userAgentHeader = ctx.request.headers['user-agent'];
       writer({
@@ -34,6 +34,8 @@ export const logger = (writer: LogWriter = defaultWriter): Middleware => {
         userAgent: typeof userAgentHeader === 'string' ? userAgentHeader : '',
         routeName: ctx.route?.name ?? null,
       });
-    }
+    });
+
+    await next();
   };
 };

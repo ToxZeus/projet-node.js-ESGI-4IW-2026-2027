@@ -1,3 +1,11 @@
-import { VERSION } from "@projet/framework";
+import { kernel } from './kernel.ts';
 
-console.log(VERSION);
+try {
+  const address = await kernel.start();
+  kernel.stopOnSignals();
+  console.log(`API démarrée sur http://${address.host}:${address.port}`);
+} catch (error) {
+  console.error(`Démarrage impossible : ${error instanceof Error ? error.message : String(error)}`);
+  await kernel.stop();
+  process.exitCode = 1;
+}
