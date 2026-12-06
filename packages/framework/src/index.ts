@@ -18,3 +18,4 @@ export * from './middlewares/rate-limit.ts';
 export * from './db/pool.ts';
 export * from './db/query-builder.ts';
 export * from './middlewares/cors.ts';
+export * from './middlewares/logger.ts';
