@@ -139,4 +139,15 @@ describe('sendResponse', () => {
     expect(result.status).toBe(200);
     expect(result.body).toBe('première');
   });
+
+  it('termine sans réécrire les en-têtes une réponse dont les en-têtes sont déjà partis', async () => {
+    const result = await callServer((_request, response) => {
+      response.writeHead(200, { 'Content-Type': 'text/plain' });
+      response.write('flux');
+      sendResponse(response, text('ignorée', 500));
+    });
+
+    expect(result.status).toBe(200);
+    expect(result.body).toBe('flux');
+  });
 });

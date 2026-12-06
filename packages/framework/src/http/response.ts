@@ -64,6 +64,12 @@ export const sendResponse = (response: ServerResponse, result: HttpResponse): vo
     return;
   }
 
+  // En-têtes déjà envoyés (flux écrit à la main) : on ne peut plus changer la réponse, on la termine seulement.
+  if (response.headersSent) {
+    response.end();
+    return;
+  }
+
   const format = formats.get(result.format);
   if (format === undefined) {
     throw new Error(`Format de réponse inconnu : ${result.format}`);

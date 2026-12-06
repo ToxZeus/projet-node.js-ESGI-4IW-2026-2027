@@ -284,6 +284,81 @@ describe('createKernel', () => {
       spy.mockRestore();
     });
 
+    it('laisse les requêtes en cours se terminer et refuse les nouvelles', async () => {
+      let release = (): void => {};
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      let entered = (): void => {};
+      const started = new Promise<void>((resolve) => {
+        entered = resolve;
+      });
+      const kernel = track(
+        createKernel({
+          config: makeConfig(),
+          routes: () => {
+            Route.get('/lent', async () => {
+              entered();
+              await gate;
+              return json({ fini: true });
+            });
+          },
+        }),
+      );
+      const address = await kernel.start({ port: 0 });
+      const url = `http://${address.host}:${address.port}/v1/lent`;
+
+      const pending = fetch(url);
+      await started;
+      const stopping = kernel.stop();
+
+      await expect(fetch(url)).rejects.toThrow();
+      release();
+      const response = await pending;
+      await stopping;
+
+      expect(response.status).toBe(200);
+      expect(response.headers.get('connection')).toBe('close');
+      expect(await response.json()).toEqual({ fini: true });
+      expect(mockClose).toHaveBeenCalledOnce();
+    });
+
+    it('coupe après le délai d’arrêt une réponse dont les en-têtes sont déjà partis', async () => {
+      let release = (): void => {};
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      let entered = (): void => {};
+      const started = new Promise<void>((resolve) => {
+        entered = resolve;
+      });
+      const kernel = track(
+        createKernel({
+          config: makeConfig(),
+          shutdownTimeoutMs: 20,
+          routes: () => {
+            Route.get('/bloque', async ({ response }) => {
+              response.writeHead(200, { 'Content-Type': 'text/plain' });
+              response.write('début du flux');
+              entered();
+              await gate;
+              return json({});
+            });
+          },
+        }),
+      );
+      const address = await kernel.start({ port: 0 });
+
+      const response = await fetch(`http://${address.host}:${address.port}/v1/bloque`);
+      await started;
+      await kernel.stop();
+
+      expect(response.headers.get('connection')).toBe('keep-alive');
+      await expect(response.text()).rejects.toThrow();
+      expect(kernel.running).toBe(false);
+      release();
+    });
+
     it('peut redémarrer après un arrêt', async () => {
       const kernel = track(
         createKernel({
@@ -300,6 +375,154 @@ describe('createKernel', () => {
       const response = await fetch(`http://${address.host}:${address.port}/v1/ping`);
 
       expect(response.status).toBe(200);
+    });
+  });
+
+  describe('routes d’état et de métriques', () => {
+    const startKernel = async (): Promise<string> => {
+      const kernel = track(
+        createKernel({
+          config: makeConfig(),
+          routes: () => {
+            Route.get('/ping', () => json({ pong: true }));
+          },
+        }),
+      );
+      const address = await kernel.start({ port: 0 });
+      return `http://${address.host}:${address.port}`;
+    };
+
+    it('déclare des routes nommées dans la version par défaut', async () => {
+      await startKernel();
+
+      expect(Route.named('health')?.path).toBe('/v1/health');
+      expect(Route.named('metrics')?.path).toBe('/v1/metrics');
+    });
+
+    it('répond 200 quand la base est joignable', async () => {
+      const base = await startKernel();
+      mockQuery.mockClear();
+
+      const response = await fetch(`${base}/v1/health`);
+
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({ status: 'ok', database: 'ok' });
+      expect(mockQuery).toHaveBeenCalledWith('SELECT 1');
+    });
+
+    it('répond 503 au format d’erreur unique quand la base est injoignable', async () => {
+      const base = await startKernel();
+      mockQuery.mockRejectedValueOnce(new Error('connexion perdue'));
+
+      const response = await fetch(`${base}/v1/health`);
+
+      expect(response.status).toBe(503);
+      expect(await response.json()).toEqual({
+        error: { code: 'SERVICE_UNAVAILABLE', message: 'Base de données indisponible', details: null },
+      });
+    });
+
+    it('expose les compteurs de requêtes, y compris les erreurs du routeur', async () => {
+      const base = await startKernel();
+      await (await fetch(`${base}/v1/ping`)).text();
+      await (await fetch(`${base}/v1/ping`)).text();
+      await (await fetch(`${base}/v1/inconnue`)).text();
+
+      const response = await fetch(`${base}/v1/metrics`);
+      const body: unknown = await response.json();
+
+      expect(response.status).toBe(200);
+      expect(body).toMatchObject({
+        requests: { total: 3, inFlight: 1, byStatus: { '200': 2, '404': 1 } },
+      });
+    });
+
+    it('remet les métriques à zéro à chaque démarrage', async () => {
+      const kernel = track(createKernel({ config: makeConfig(), routes: () => {} }));
+      const first = await kernel.start({ port: 0 });
+      await (await fetch(`http://${first.host}:${first.port}/v1/health`)).text();
+      await kernel.stop();
+
+      const second = await kernel.start({ port: 0 });
+      const response = await fetch(`http://${second.host}:${second.port}/v1/metrics`);
+
+      expect(await response.json()).toMatchObject({ requests: { total: 0, inFlight: 1, byStatus: {} } });
+    });
+  });
+
+  describe('stopOnSignals', () => {
+    afterEach(() => {
+      process.exitCode = undefined;
+    });
+
+    it('arrête le kernel au premier SIGTERM puis retire ses écouteurs', async () => {
+      const before = process.listenerCount('SIGTERM');
+      const beforeInt = process.listenerCount('SIGINT');
+      const kernel = track(createKernel({ config: makeConfig(), routes: () => {} }));
+      await kernel.start({ port: 0 });
+      kernel.stopOnSignals();
+
+      expect(process.listenerCount('SIGTERM')).toBe(before + 1);
+      expect(process.listenerCount('SIGINT')).toBe(beforeInt + 1);
+      process.emit('SIGTERM');
+
+      await vi.waitFor(() => {
+        expect(kernel.booted).toBe(false);
+      });
+      await vi.waitFor(() => {
+        expect(process.exitCode).toBe(0);
+      });
+      expect(kernel.running).toBe(false);
+      expect(process.listenerCount('SIGTERM')).toBe(before);
+      expect(process.listenerCount('SIGINT')).toBe(beforeInt);
+    });
+
+    it('écoute uniquement les signaux demandés', async () => {
+      const beforeTerm = process.listenerCount('SIGTERM');
+      const beforeInt = process.listenerCount('SIGINT');
+      const kernel = track(createKernel({ config: makeConfig(), routes: () => {} }));
+      await kernel.start({ port: 0 });
+
+      kernel.stopOnSignals(['SIGINT']);
+
+      expect(process.listenerCount('SIGTERM')).toBe(beforeTerm);
+      expect(process.listenerCount('SIGINT')).toBe(beforeInt + 1);
+      process.emit('SIGINT');
+      await vi.waitFor(() => {
+        expect(kernel.running).toBe(false);
+      });
+      expect(process.listenerCount('SIGINT')).toBe(beforeInt);
+    });
+
+    it('signale un code de sortie 1 si l’arrêt échoue, après avoir fermé la base', async () => {
+      const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const kernel = createKernel({ config: makeConfig(), routes: () => {} });
+      kernel.onStop(() => {
+        throw new Error('hook cassé');
+      });
+      await kernel.start({ port: 0 });
+      kernel.stopOnSignals();
+
+      process.emit('SIGTERM');
+
+      await vi.waitFor(() => {
+        expect(process.exitCode).toBe(1);
+      });
+      expect(spy).toHaveBeenCalledWith(new Error('hook cassé'));
+      expect(mockClose).toHaveBeenCalledOnce();
+      expect(kernel.running).toBe(false);
+      expect(kernel.booted).toBe(false);
+      spy.mockRestore();
+    });
+
+    it('renvoie une fonction qui retire les écouteurs', () => {
+      const before = process.listenerCount('SIGTERM');
+      const kernel = createKernel({ config: makeConfig(), routes: () => {} });
+
+      const remove = kernel.stopOnSignals();
+      remove();
+
+      expect(process.listenerCount('SIGTERM')).toBe(before);
     });
   });
 });
