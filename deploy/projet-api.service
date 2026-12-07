@@ -1,0 +1,23 @@
+# Service systemd pour démarrer automatiquement la pile Docker Compose au boot du serveur.
+# Installation sur le serveur :
+#   1. Adapter WorkingDirectory au chemin du dépôt sur le serveur
+#   2. sudo cp deploy/projet-api.service /etc/systemd/system/projet-api.service
+#   3. sudo systemctl daemon-reload
+#   4. sudo systemctl enable --now docker projet-api
+
+[Unit]
+Description=API Carnets de voyage (Docker Compose)
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+WorkingDirectory=/opt/projet-api
+ExecStart=/usr/bin/docker compose up -d --build --wait
+ExecStop=/usr/bin/docker compose down
+TimeoutStartSec=300
+
+[Install]
+WantedBy=multi-user.target

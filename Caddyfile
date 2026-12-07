@@ -1,0 +1,5 @@
+# Reverse proxy HTTPS (Let's Encrypt automatique via Caddy).
+# L'API compresse déjà les réponses > 1 Ko : ne pas activer `encode` ici.
+{$DOMAIN} {
+	reverse_proxy api:3000
+}
