@@ -1,5 +1,6 @@
 import { Route } from '@projet/framework';
 import { adminOnly, authenticated } from './middlewares.ts';
+import { avatarUpload, editAvatar, editProfile, logout, serveAvatars, showProfile } from './profile.ts';
 import { login, register } from './users.ts';
 
 type Declare = () => void;
@@ -26,10 +27,15 @@ export const routes = (): void => {
       // Inscription, connexion ; liste et détail des carnets publics (forme réduite).
       Route.post('/auth/register', register).name('auth.register');
       Route.post('/auth/login', login).name('auth.login');
+      Route.get('/avatars/{path*}', serveAvatars).name('avatars.show');
     });
 
     authenticatedRoutes(() => {
       // Profil, carnets, étapes, commentaires.
+      Route.get('/me', showProfile).name('me.show');
+      Route.patch('/me', editProfile).name('me.update');
+      Route.put('/me/avatar', editAvatar).name('me.avatar').middleware(avatarUpload);
+      Route.post('/auth/logout', logout).name('auth.logout');
     });
 
     adminRoutes(() => {
