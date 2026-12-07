@@ -1,0 +1,51 @@
+# API + PostgreSQL. Démarrage : docker compose up -d --build --wait
+# (--wait échoue si l'API ou la base ne devient pas saine au démarrage).
+# Les secrets viennent du fichier .env (jamais versionné) : voir .env.example.
+
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-projet}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD est obligatoire (voir .env.example)}
+      POSTGRES_DB: ${POSTGRES_DB:-projet}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      # Exécutées une seule fois, à la création du volume.
+      - ./apps/api/migrations:/docker-entrypoint-initdb.d:ro
+    # Aucun port publié : la base n'est joignable que par l'API, sur le réseau interne de Compose.
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"']
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  api:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    # Les autres réglages (CORS, limite de débit, upload...) sont lus dans .env.
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      NODE_ENV: production
+      HOST: 0.0.0.0
+      PORT: 3000
+      DATABASE_URL: postgres://${POSTGRES_USER:-projet}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-projet}
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET est obligatoire (voir .env.example)}
+      UPLOAD_DIR: /app/uploads
+    volumes:
+      - uploads:/app/uploads
+    # Publié sur la machine hôte uniquement : le reverse proxy HTTPS (3.3) se place devant.
+    ports:
+      - '127.0.0.1:${API_PORT:-3000}:3000'
+    # Plus long que le délai d'arrêt gracieux du kernel (10 s) : les requêtes en cours ont le temps de finir.
+    stop_grace_period: 15s
+
+volumes:
+  pgdata:
+  uploads:

@@ -14,8 +14,17 @@ export interface DatabasePool extends DatabaseClient {
   close: () => Promise<void>;
 }
 
+// Délai maximal pour obtenir une connexion : sans lui, pg attend indéfiniment une base injoignable.
+const CONNECTION_TIMEOUT_MS = 5000;
+
 export const createPool = (databaseUrl: string): DatabasePool => {
-  const pool = new Pool({ connectionString: databaseUrl });
+  const pool = new Pool({ connectionString: databaseUrl, connectionTimeoutMillis: CONNECTION_TIMEOUT_MS });
+
+  // Une connexion inactive coupée par la base (redémarrage, arrêt) émet « error » sur le pool. Sans écouteur,
+  // Node arrête tout le processus. Le pool écarte la connexion morte ; la requête suivante se reconnecte.
+  pool.on('error', (error) => {
+    console.error(`Connexion à la base perdue : ${error.message}`);
+  });
 
   const query = async <T = Record<string, unknown>>(
     sql: string,

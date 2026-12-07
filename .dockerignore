@@ -1,0 +1,18 @@
+# Rien de local ni de secret dans le contexte de build
+.git
+.github
+.vscode
+.idea
+node_modules
+**/node_modules
+**/dist
+coverage
+uploads
+storage
+pgdata
+.env
+.env.*
+*.log
+*.md
+Sujet.pdf
+packages/framework/test
