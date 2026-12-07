@@ -1,4 +1,5 @@
 import { createServer } from 'node:http';
+import { bareContext } from '../helpers/fake-request.ts';
 import type { Server } from 'node:http';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { handleRequest } from '../../src/routing/pipeline.ts';
@@ -123,5 +124,23 @@ describe('createRateLimiter', () => {
     limiter.stop();
 
     expect(spy).not.toHaveBeenCalled();
+  });
+});
+
+describe('rate limit sans adresse IP', () => {
+  it('regroupe les requêtes sans adresse sous une même clé', async () => {
+    const limiter = createRateLimiter(1, 60_000);
+    let calls = 0;
+    const next = async (): Promise<void> => {
+      calls += 1;
+    };
+
+    await limiter.middleware(bareContext(), next);
+    const blocked = bareContext();
+    await limiter.middleware(blocked, next);
+    limiter.stop();
+
+    expect(calls).toBe(1);
+    expect(blocked.response.statusCode).toBe(429);
   });
 });

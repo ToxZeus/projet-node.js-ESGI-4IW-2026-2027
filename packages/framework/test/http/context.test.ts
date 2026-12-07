@@ -1,5 +1,7 @@
 import { createServer } from 'node:http';
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { bareRequest } from '../helpers/fake-request.ts';
+import { ServerResponse as NodeServerResponse } from 'node:http';
 import { describe, expect, it } from 'vitest';
 import type { Context } from '../../src/http/context.ts';
 import { createContext } from '../../src/http/context.ts';
@@ -76,5 +78,17 @@ describe('createContext', () => {
     });
 
     expect(body).toBe('7-nom');
+  });
+});
+
+describe('createContext sans URL', () => {
+  it('utilise la racine et des paramètres de requête vides', () => {
+    const request = bareRequest();
+
+    const ctx = createContext(request, new NodeServerResponse(request));
+
+    expect(ctx.query).toEqual({});
+    expect(ctx.params).toEqual({});
+    expect(ctx.files).toEqual([]);
   });
 });

@@ -139,3 +139,38 @@ describe('findRoute', () => {
     expect(findRoute(root, 'GET', '/route999/5').params).toEqual({ id: '5' });
   });
 });
+
+describe('paramètres différents au même niveau', () => {
+  it('crée une branche par paramètre ; entre deux routes dynamiques, la première déclarée l’emporte', () => {
+    const root = createTree([
+      ['GET', '/users/{slug}.json'],
+      ['GET', '/users/{id}'],
+    ]);
+
+    expect(root.statics.get('users')?.params).toHaveLength(2);
+    expect(findRoute(root, 'GET', '/users/hugo.json').params).toEqual({ slug: 'hugo' });
+    expect(findRoute(root, 'GET', '/users/42').params).toEqual({ id: '42' });
+  });
+
+  it('réutilise la branche d’un paramètre partagé par plusieurs routes', () => {
+    const root = createTree([
+      ['GET', '/users/{id}'],
+      ['DELETE', '/users/{id}'],
+      ['GET', '/users/{id}/articles'],
+    ]);
+
+    expect(root.statics.get('users')?.params).toHaveLength(1);
+    expect(findRoute(root, 'DELETE', '/users/7').params).toEqual({ id: '7' });
+    expect(pathOf(findRoute(root, 'GET', '/users/7/articles').route)).toBe('/users/{id}/articles');
+  });
+
+  it('réutilise la branche d’une fin de chemin partagée par plusieurs méthodes', () => {
+    const root = createTree([
+      ['GET', '/files/{path*}'],
+      ['DELETE', '/files/{path*}'],
+    ]);
+
+    expect(findRoute(root, 'DELETE', '/files/a/b.png').params).toEqual({ path: 'a/b.png' });
+    expect(findRoute(root, 'POST', '/files/a.png').allowed).toEqual(['GET', 'DELETE']);
+  });
+});

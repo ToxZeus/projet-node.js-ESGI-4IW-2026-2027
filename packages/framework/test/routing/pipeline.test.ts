@@ -1,4 +1,6 @@
 import { createServer } from 'node:http';
+import { ServerResponse } from 'node:http';
+import { bareRequest } from '../helpers/fake-request.ts';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { HttpError } from '../../src/http/errors.ts';
 import { handleRequest } from '../../src/routing/pipeline.ts';
@@ -221,5 +223,22 @@ describe('handleRequest', () => {
 
     expect(result.status).toBe(500);
     expect(result.body).toEqual({ error: { code: 'INTERNAL_ERROR', message: 'panne asynchrone', details: null } });
+  });
+});
+
+describe('handleRequest sans URL ni méthode', () => {
+  afterEach(() => {
+    Route.clear();
+  });
+
+  it('traite la requête comme un GET sur la racine', async () => {
+    Route.get('/autre', () => json({}));
+    const request = bareRequest();
+    const response = new ServerResponse(request);
+
+    await handleRequest(request, response, [], true);
+
+    expect(response.statusCode).toBe(404);
+    expect(response.writableEnded).toBe(true);
   });
 });
