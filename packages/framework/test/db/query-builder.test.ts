@@ -93,6 +93,19 @@ describe('Query Builder — INSERT / UPDATE / DELETE', () => {
     });
   });
 
+  it('ajoute ON CONFLICT DO NOTHING à un INSERT, avec ou sans colonnes cibles', () => {
+    expect(insertInto('tags', { name: 'plage' }).onConflictDoNothing('name').returning('id').toSql()).toEqual({
+      text: 'INSERT INTO tags (name) VALUES ($1) ON CONFLICT (name) DO NOTHING RETURNING id',
+      values: ['plage'],
+    });
+    expect(insertInto('journey_tags', { journey_id: 1, tag_id: 2 }).onConflictDoNothing().toSql().text).toBe(
+      'INSERT INTO journey_tags (journey_id, tag_id) VALUES ($1, $2) ON CONFLICT DO NOTHING',
+    );
+    expect(() => insertInto('tags', { name: 'x' }).onConflictDoNothing('name) DO UPDATE SET name = (1')).toThrow(
+      'Identifiant SQL invalide',
+    );
+  });
+
   it('construit et exécute un UPDATE avec WHERE et RETURNING', async () => {
     const { client } = createMockClient([{ id: 1, name: 'Bob' }]);
 

@@ -122,6 +122,12 @@ export interface MutationQuery<T> {
   execute: (client: DatabaseClient) => Promise<T[]>;
 }
 
+export interface InsertQuery<T> extends MutationQuery<T> {
+  // Ignore la ligne si elle viole une contrainte d'unicité : celle des colonnes données, ou n'importe laquelle.
+  onConflictDoNothing: (...columns: string[]) => InsertQuery<T>;
+  returning: (...columns: string[]) => InsertQuery<T>;
+}
+
 export interface ConditionalMutationQuery<T> extends MutationQuery<T> {
   where: (column: string, operator: WhereOperator, value: unknown) => ConditionalMutationQuery<T>;
   whereIn: (column: string, list: unknown[]) => ConditionalMutationQuery<T>;
@@ -266,7 +272,7 @@ export const from = <T = Record<string, unknown>>(table: string): SelectQuery<T>
 export const insertInto = <T = Record<string, unknown>>(
   table: string,
   data: Record<string, unknown>,
-): MutationQuery<T> => {
+): InsertQuery<T> => {
   const tableName = assertSimpleIdentifier(table);
   const entries = Object.entries(data);
   if (entries.length === 0) {
@@ -281,8 +287,14 @@ export const insertInto = <T = Record<string, unknown>>(
   }
 
   const returningColumns: string[] = [];
+  let conflictClause = '';
 
-  const builder: MutationQuery<T> = {
+  const builder: InsertQuery<T> = {
+    onConflictDoNothing: (...cols) => {
+      const target = cols.map((col) => assertSimpleIdentifier(col));
+      conflictClause = target.length === 0 ? ' ON CONFLICT DO NOTHING' : ` ON CONFLICT (${target.join(', ')}) DO NOTHING`;
+      return builder;
+    },
     returning: (...cols) => {
       for (const col of cols) {
         returningColumns.push(assertIdentifier(col));
@@ -293,6 +305,7 @@ export const insertInto = <T = Record<string, unknown>>(
       const placeholders = rawValues.map((_, index) => `$${index + 1}`);
       const text =
         `INSERT INTO ${tableName} (${columns.join(', ')}) VALUES (${placeholders.join(', ')})` +
+        conflictClause +
         buildReturningSql(returningColumns);
       return { text, values: [...rawValues] };
     },
