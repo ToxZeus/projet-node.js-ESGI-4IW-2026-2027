@@ -9,6 +9,7 @@ export * from './http/response.ts';
 export * from './routing/pattern.ts';
 export * from './routing/router.ts';
 export * from './routing/routes.ts';
+export * from './routing/url.ts';
 export * from './http/error-handler.ts';
 export * from './routing/pipeline.ts';
 export * from './middlewares/auth-middleware.ts';

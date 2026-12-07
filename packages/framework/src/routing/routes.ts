@@ -1,5 +1,7 @@
 import type { Controller, Middleware, RouteDefinition, RouteMatch } from './router.ts';
 import { addRoute, createRouteNode, findRoute } from './router.ts';
+import type { UrlParams, UrlQuery } from './url.ts';
+import { buildUrl } from './url.ts';
 
 export interface GroupOptions {
   prefix?: string;
@@ -111,6 +113,13 @@ export const Route = {
   },
   named: (name: string): RouteDefinition | undefined => {
     return names.get(name);
+  },
+  url: (name: string, params?: UrlParams, query?: UrlQuery): string => {
+    const route = names.get(name);
+    if (route === undefined) {
+      throw new Error(`Route inconnue : ${name}`);
+    }
+    return buildUrl(route, name, params, query);
   },
   clear: (): void => {
     root = createRouteNode();
