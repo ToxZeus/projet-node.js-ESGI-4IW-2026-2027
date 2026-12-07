@@ -1,4 +1,5 @@
 import { createServer } from 'node:http';
+import { bareContext } from '../helpers/fake-request.ts';
 import { afterEach, describe, expect, it } from 'vitest';
 import { jsonBody } from '../../src/http/body.ts';
 import { handleRequest } from '../../src/routing/pipeline.ts';
@@ -102,5 +103,19 @@ describe('jsonBody', () => {
 
     expect(result.status).toBe(200);
     expect(result.body).toEqual({ body: null });
+  });
+});
+
+describe('jsonBody sans Content-Type', () => {
+  it('laisse passer une requête sans en-tête Content-Type, sans lire le corps', async () => {
+    const ctx = bareContext();
+    let called = false;
+
+    await jsonBody(100)(ctx, async () => {
+      called = true;
+    });
+
+    expect(called).toBe(true);
+    expect(ctx.body).toBeNull();
   });
 });

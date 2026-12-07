@@ -1,4 +1,5 @@
 import { createServer } from 'node:http';
+import { bareContext } from '../helpers/fake-request.ts';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { LogEntry } from '../../src/middlewares/logger.ts';
 import { logger } from '../../src/middlewares/logger.ts';
@@ -93,5 +94,18 @@ describe('logger', () => {
 
     expect(spy).toHaveBeenCalledTimes(1);
     spy.mockRestore();
+  });
+});
+
+describe('logger sans URL, méthode ni adresse', () => {
+  it('journalise des valeurs de repli au lieu de planter', async () => {
+    const entries: LogEntry[] = [];
+    const ctx = bareContext();
+
+    await logger((entry) => entries.push(entry))(ctx, async () => {});
+    ctx.response.emit('close');
+
+    expect(entries).toHaveLength(1);
+    expect(entries[0]).toMatchObject({ method: 'GET', url: '/', ip: 'inconnue', userAgent: '', routeName: null });
   });
 });

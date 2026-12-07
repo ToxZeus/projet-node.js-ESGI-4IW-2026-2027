@@ -15,12 +15,13 @@
     "build": "npm run build --workspace=@projet/api",
     "start": "npm run start --workspace=@projet/api",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run --coverage"
   },
   "devDependencies": {
     "@types/jsonwebtoken": "^9.0.10",
     "@types/node": "^24.19.4",
     "@types/pg": "^8.23.1",
+    "@vitest/coverage-v8": "^5.1.2",
     "rolldown": "^1.3.4",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2",

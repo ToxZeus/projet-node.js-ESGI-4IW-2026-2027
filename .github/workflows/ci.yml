@@ -18,5 +18,18 @@ jobs:
 
       - run: npm ci
       - run: npm run typecheck
+      # Tests + couverture : échoue si une mesure descend sous 100 %.
       - run: npm test
+
+      # Preuve que le seuil est bloquant : un fichier non couvert doit faire échouer `npm test`.
+      - name: Vérifier que la couverture sous 100 % fait échouer les tests
+        run: |
+          echo 'export const nonCouvert = (): number => 1;' > packages/framework/src/__non-couvert.ts
+          if npm test > /dev/null 2>&1; then
+            echo "::error::npm test aurait dû échouer avec un fichier non couvert"
+            exit 1
+          fi
+          rm packages/framework/src/__non-couvert.ts
+          echo "OK : npm test échoue bien sous 100 % de couverture"
+
       - run: npm run build
