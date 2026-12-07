@@ -1,4 +1,5 @@
 import { Route } from '@projet/framework';
+import { listUsers, updateUserRole } from './admin.ts';
 import { coverUpload, createJourney, listJourneysV1, listJourneysV2, showJourneyV1, showJourneyV2 } from './journeys.ts';
 import { serveCover, servePhoto } from './media.ts';
 import { adminOnly, authenticated } from './middlewares.ts';
@@ -50,7 +51,9 @@ export const routes = (): void => {
     });
 
     adminRoutes(() => {
-      // Routes réservées au rôle admin.
+      // Routes réservées au rôle admin : 401 sans jeton, 403 avec un jeton de simple utilisateur.
+      Route.get('/users', listUsers).name('users.index');
+      Route.patch('/users/{id}/role', updateUserRole).name('users.role');
     });
   });
 
