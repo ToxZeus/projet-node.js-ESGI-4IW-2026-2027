@@ -1,7 +1,7 @@
 import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Context, Controller, HttpResponse } from '@projet/framework';
-import { from, HttpError, json, object, respond, serveFiles, string, updateTable, upload, validate } from '@projet/framework';
+import { from, HttpError, json, object, respond, Route, serveFiles, string, updateTable, upload, validate } from '@projet/framework';
 import { config, uploadFolders } from './config.ts';
 import { kernel } from './kernel.ts';
 
@@ -28,7 +28,7 @@ const toProfile = (row: ProfileRow) => {
     email: row.email,
     displayName: row.display_name,
     role: row.role,
-    avatarUrl: row.avatar_path === null ? null : `/v1/avatars/${row.avatar_path}`,
+    avatarUrl: row.avatar_path === null ? null : Route.url('v1.avatars.show', { path: row.avatar_path }),
   };
 };
 
