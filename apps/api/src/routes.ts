@@ -2,6 +2,7 @@ import { Route } from '@projet/framework';
 import { coverUpload, createJourney, listJourneysV1, listJourneysV2, showJourneyV1, showJourneyV2 } from './journeys.ts';
 import { adminOnly, authenticated } from './middlewares.ts';
 import { avatarUpload, editAvatar, editProfile, logout, serveAvatars, showProfile } from './profile.ts';
+import { addStep, moveStep, photoUpload } from './steps.ts';
 import { login, register } from './users.ts';
 
 type Declare = () => void;
@@ -40,6 +41,8 @@ export const routes = (): void => {
       Route.put('/me/avatar', editAvatar).name('me.avatar').middleware(avatarUpload);
       Route.post('/auth/logout', logout).name('auth.logout');
       Route.post('/journeys', createJourney).name('journeys.store').middleware(coverUpload);
+      Route.post('/journeys/{id}/steps', addStep).name('steps.store').middleware(photoUpload);
+      Route.patch('/journeys/{id}/steps/{stepId}/position', moveStep).name('steps.move');
     });
 
     adminRoutes(() => {
