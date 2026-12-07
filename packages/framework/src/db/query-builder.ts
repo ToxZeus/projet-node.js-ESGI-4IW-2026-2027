@@ -10,14 +10,11 @@ export interface CompiledQuery {
   values: unknown[];
 }
 
-interface WhereClause {
-  kind: 'compare' | 'in' | 'null';
-  column: string;
-  operator?: WhereOperator;
-  value?: unknown;
-  values?: unknown[];
-  not?: boolean;
-}
+// Union discriminée : chaque type de condition porte exactement ses champs (pas de champ optionnel à deviner).
+type WhereClause =
+  | { kind: 'compare'; column: string; operator: WhereOperator; value: unknown }
+  | { kind: 'in'; column: string; values: unknown[] }
+  | { kind: 'null'; column: string; not: boolean };
 
 interface JoinClause {
   type: JoinType;
@@ -75,7 +72,7 @@ const buildWhereSql = (clauses: WhereClause[], values: unknown[]): string => {
     if (clause.kind === 'null') {
       parts.push(`${clause.column} ${clause.not ? 'IS NOT NULL' : 'IS NULL'}`);
     } else if (clause.kind === 'in') {
-      const list = clause.values ?? [];
+      const list = clause.values;
       if (list.length === 0) {
         parts.push('1 = 0');
       } else {
