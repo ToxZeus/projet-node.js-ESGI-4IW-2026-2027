@@ -6,6 +6,7 @@ import { config, uploadFolders } from './config.ts';
 import { acceptForm, formatDate, formInteger, isoDate, pickFile } from './form.ts';
 import { lockOwnedJourney, parseJourneyId } from './journeys.ts';
 import { kernel } from './kernel.ts';
+import { photoUrl } from './media.ts';
 
 interface StepRow {
   id: string;
@@ -43,7 +44,7 @@ const toStep = (row: StepRow) => {
     id: Number(row.id),
     title: row.title,
     description: row.description,
-    photoPath: row.photo_path,
+    photoUrl: photoUrl(row.photo_path),
     position: row.position,
     stepDate: formatDate(row.step_date),
     createdAt: row.created_at,

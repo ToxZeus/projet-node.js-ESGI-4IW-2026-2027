@@ -15,13 +15,13 @@ import {
   updateTable,
   upload,
   validate,
-  verifyToken,
 } from '@projet/framework';
-import { currentUserId, parseId } from './access.ts';
+import { canReadJourney, currentUserId, parseId, resolveOptionalUser } from './access.ts';
 import { config, pagination, uploadFolders, visibilities } from './config.ts';
 import type { Visibility } from './config.ts';
 import { acceptForm, formatDate, pickFile, tagList } from './form.ts';
 import { kernel } from './kernel.ts';
+import { avatarUrl, coverUrl, photoUrl } from './media.ts';
 
 const SORT_FIELDS = ['createdAt', 'stepsCount', 'commentsCount'] as const;
 const SORT_ORDERS = ['asc', 'desc'] as const;
@@ -134,27 +134,6 @@ const coerceNumericQueryParams = (query: Query): Record<string, unknown> => {
     }
   }
   return result;
-};
-
-// Authentification optionnelle pour les routes publiques : un visiteur anonyme ne voit que les carnets
-// publics, tandis qu'un utilisateur connecté peut aussi filtrer ses propres carnets privés.
-const resolveOptionalUser = (ctx: Context): TokenPayload | null => {
-  const header = ctx.request.headers.authorization;
-  if (header === undefined || header === '') {
-    return null;
-  }
-
-  const [type, token] = header.split(' ');
-  if (type !== 'Bearer' || token === undefined || token === '') {
-    throw new HttpError(401, 'UNAUTHORIZED', 'Jeton invalide');
-  }
-
-  const user = verifyToken(token, config.jwtSecret);
-  if (user === null) {
-    throw new HttpError(401, 'UNAUTHORIZED', 'Jeton invalide ou expiré');
-  }
-
-  return user;
 };
 
 const resolveFilters = (
@@ -280,11 +259,11 @@ const toJourneyV2 = (row: JourneyV2BaseRow, stepsCount: number, tags: string[]) 
   return {
     ...toJourneyV1(row, stepsCount),
     updatedAt: row.updated_at,
-    coverPath: row.cover_path,
+    coverUrl: coverUrl(row.cover_path),
     author: {
       id: Number(row.author_id),
       displayName: row.display_name,
-      avatarUrl: row.avatar_path === null ? null : Route.url('v1.avatars.show', { path: row.avatar_path }),
+      avatarUrl: avatarUrl(row.avatar_path),
     },
     tags,
   };
@@ -441,21 +420,11 @@ export const parseJourneyId = (raw: string | undefined): number => {
   return parseId(raw, 'Carnet introuvable');
 };
 
-const canReadJourney = (user: TokenPayload | null, authorId: number, visibility: Visibility): boolean => {
-  if (visibility === 'public') {
-    return true;
-  }
-  if (user === null) {
-    return false;
-  }
-  return user.role === 'admin' || user.userId === authorId;
-};
-
 const toAuthor = (row: JourneyDetailRow) => {
   return {
     id: Number(row.author_id),
     displayName: row.display_name,
-    avatarUrl: row.avatar_path === null ? null : Route.url('v1.avatars.show', { path: row.avatar_path }),
+    avatarUrl: avatarUrl(row.avatar_path),
   };
 };
 
@@ -465,7 +434,7 @@ const toJourneyDetailBase = (row: JourneyDetailRow) => {
     title: row.title,
     summary: row.summary,
     visibility: row.visibility,
-    coverPath: row.cover_path,
+    coverUrl: coverUrl(row.cover_path),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     author: toAuthor(row),
@@ -519,7 +488,7 @@ export const showJourneyV1: Controller = async (ctx) => {
       id: Number(step.id),
       title: step.title,
       description: step.description,
-      photoPath: step.photo_path,
+      photoUrl: photoUrl(step.photo_path),
       position: step.position,
       stepDate: formatDate(step.step_date),
       createdAt: step.created_at,
@@ -574,7 +543,7 @@ export const showJourneyV2: Controller = async (ctx) => {
       id: number;
       title: string;
       description: string;
-      photoPath: string | null;
+      photoUrl: string | null;
       position: number;
       stepDate: string;
       createdAt: Date | string;
@@ -599,7 +568,7 @@ export const showJourneyV2: Controller = async (ctx) => {
           id: stepId,
           title: row.step_title,
           description: row.step_description ?? '',
-          photoPath: row.step_photo_path,
+          photoUrl: photoUrl(row.step_photo_path),
           position: row.step_position,
           stepDate: formatDate(row.step_date),
           createdAt: row.step_created_at,
