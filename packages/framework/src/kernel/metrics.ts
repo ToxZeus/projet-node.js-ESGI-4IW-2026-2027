@@ -1,3 +1,6 @@
+import type { CompressionStats } from '../middlewares/compression.ts';
+import { compressionStats, resetCompressionStats } from '../middlewares/compression.ts';
+
 // Ce que le collecteur lit d'une réponse : son statut, et l'événement de fermeture (ServerResponse convient).
 export interface TrackedResponse {
   statusCode: number;
@@ -19,6 +22,8 @@ export interface MetricsSnapshot {
     rssBytes: number;
     heapUsedBytes: number;
   };
+  // Effet de la compression : octets avant et après, cumulés sur les réponses compressées.
+  compression: CompressionStats;
 }
 
 export interface Metrics {
@@ -68,12 +73,14 @@ export const createMetrics = (clock: Clock = () => performance.now()): Metrics =
         max: round(maxDuration),
       },
       memory: { rssBytes: memory.rss, heapUsedBytes: memory.heapUsed },
+      compression: compressionStats(),
     };
   };
 
   // Remet les compteurs à zéro. Les requêtes en cours restent comptées : elles décrémenteront à leur fermeture.
   const reset = (): void => {
     startedAt = clock();
+    resetCompressionStats();
     total = 0;
     totalDuration = 0;
     maxDuration = 0;

@@ -20,6 +20,8 @@ export * from './db/pool.ts';
 export * from './db/query-builder.ts';
 export * from './middlewares/cors.ts';
 export * from './middlewares/logger.ts';
+export * from './middlewares/compression.ts';
+export * from './http/headers.ts';
 export * from './validation/schema.ts';
 export * from './kernel/kernel.ts';
 export * from './kernel/metrics.ts';

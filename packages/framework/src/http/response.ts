@@ -1,5 +1,7 @@
 import type { ServerResponse } from 'node:http';
 import { pipeline, Readable } from 'node:stream';
+import { createEncoder } from '../middlewares/compression.ts';
+import { findHeader } from './headers.ts';
 
 export interface HttpResponse {
   status: number;
@@ -85,9 +87,9 @@ export const sendResponse = (response: ServerResponse, result: HttpResponse): vo
   }
 
   if (result.body instanceof Readable) {
-    response.writeHead(result.status, result.headers);
-    // En cas d'erreur de lecture ou de client parti, pipeline détruit les deux flux : rien ne fuit.
-    pipeline(result.body, response, () => {});
+    // Taille d'un flux : connue seulement si l'appelant l'a indiquée (fichier), sinon null.
+    const declared = findHeader(result.headers, 'content-length');
+    send(response, result.status, result.headers, result.body, declared === undefined ? null : Number(declared));
     return;
   }
 
@@ -96,6 +98,39 @@ export const sendResponse = (response: ServerResponse, result: HttpResponse): vo
     throw new Error(`Format de réponse inconnu : ${result.format}`);
   }
 
-  response.writeHead(result.status, { ...result.headers, 'Content-Type': format.contentType });
-  response.end(format.serialize(result.body));
+  const payload = Buffer.from(format.serialize(result.body));
+  send(response, result.status, { ...result.headers, 'Content-Type': format.contentType }, payload, payload.length);
+};
+
+// Écrit la réponse, compressée si le middleware de compression l'a demandé et que le corps s'y prête.
+// En cas d'erreur de lecture ou de client parti, pipeline détruit tous les flux : rien ne fuit.
+const send = (
+  response: ServerResponse,
+  status: number,
+  headers: Record<string, string>,
+  body: Readable | Buffer,
+  length: number | null,
+): void => {
+  const encoder = createEncoder(response, headers, length);
+
+  if (encoder === null) {
+    response.writeHead(status, headers);
+    if (body instanceof Readable) {
+      pipeline(body, response, () => {});
+    } else {
+      response.end(body);
+    }
+    return;
+  }
+
+  // La taille compressée n'est pas connue à l'avance : la réponse part en morceaux (chunked).
+  const compressedHeaders: Record<string, string> = { 'Content-Encoding': encoder.encoding };
+  for (const [key, value] of Object.entries(headers)) {
+    if (key.toLowerCase() !== 'content-length') {
+      compressedHeaders[key] = value;
+    }
+  }
+  response.writeHead(status, compressedHeaders);
+  const source = body instanceof Readable ? body : Readable.from([body]);
+  pipeline(source, encoder.compressor, encoder.counter, response, () => {});
 };
