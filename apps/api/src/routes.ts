@@ -1,5 +1,6 @@
 import { Route } from '@projet/framework';
 import { coverUpload, createJourney, listJourneysV1, listJourneysV2, showJourneyV1, showJourneyV2 } from './journeys.ts';
+import { serveCover, servePhoto } from './media.ts';
 import { adminOnly, authenticated } from './middlewares.ts';
 import { avatarUpload, editAvatar, editProfile, logout, serveAvatars, showProfile } from './profile.ts';
 import { addStep, moveStep, photoUpload } from './steps.ts';
@@ -30,6 +31,9 @@ export const routes = (): void => {
       Route.post('/auth/register', register).name('auth.register');
       Route.post('/auth/login', login).name('auth.login');
       Route.get('/avatars/{path*}', serveAvatars).name('avatars.show');
+      // Couvertures et photos : servies seulement si leur carnet est lisible par l'appelant (jeton facultatif).
+      Route.get('/covers/{path*}', serveCover).name('covers.show');
+      Route.get('/photos/{path*}', servePhoto).name('photos.show');
       Route.get('/journeys', listJourneysV1).name('journeys.index');
       Route.get('/journeys/{id}', showJourneyV1).name('journeys.show');
     });
