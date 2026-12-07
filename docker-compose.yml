@@ -46,6 +46,30 @@ services:
     # Plus long que le délai d'arrêt gracieux du kernel (10 s) : les requêtes en cours ont le temps de finir.
     stop_grace_period: 15s
 
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    environment:
+      DOMAIN: ${DOMAIN:?DOMAIN est obligatoire pour le HTTPS (voir .env.example)}
+    ports:
+      - '80:80'
+      - '443:443'
+      - '443:443/udp'
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    healthcheck:
+      test: ['CMD', 'wget', '-qO-', 'http://127.0.0.1:2019/config/']
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
 volumes:
   pgdata:
   uploads:
+  caddy_data:
+  caddy_config:
