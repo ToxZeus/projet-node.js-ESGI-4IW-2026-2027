@@ -64,6 +64,44 @@ interface JourneyTagRow {
   name: string;
 }
 
+interface JourneyDetailRow {
+  id: string;
+  author_id: string;
+  title: string;
+  summary: string;
+  cover_path: string | null;
+  visibility: Visibility;
+  created_at: Date | string;
+  updated_at: Date | string;
+  display_name: string;
+  avatar_path: string | null;
+}
+
+interface StepRow {
+  id: string;
+  title: string;
+  description: string;
+  photo_path: string | null;
+  position: number;
+  step_date: Date | string;
+  created_at: Date | string;
+}
+
+interface JourneyV2DetailRow extends JourneyDetailRow {
+  step_id: string | null;
+  step_title: string | null;
+  step_description: string | null;
+  step_photo_path: string | null;
+  step_position: number | null;
+  step_date: Date | string | null;
+  step_created_at: Date | string | null;
+  comment_id: string | null;
+  comment_author_id: string | null;
+  comment_content: string | null;
+  comment_created_at: Date | string | null;
+  comment_deleted_at: Date | string | null;
+}
+
 interface JourneyFilters {
   authorId?: number;
   visibility?: Visibility;
@@ -390,5 +428,211 @@ export const listJourneysV2: Controller = async (ctx) => {
     total,
     limit,
     offset,
+  });
+};
+
+const parseJourneyId = (raw: string | undefined): number => {
+  if (raw === undefined || !/^\d+$/.test(raw)) {
+    throw new HttpError(404, 'NOT_FOUND', 'Carnet introuvable');
+  }
+  const id = Number(raw);
+  if (!Number.isSafeInteger(id) || id <= 0) {
+    throw new HttpError(404, 'NOT_FOUND', 'Carnet introuvable');
+  }
+  return id;
+};
+
+const canReadJourney = (user: TokenPayload | null, authorId: number, visibility: Visibility): boolean => {
+  if (visibility === 'public') {
+    return true;
+  }
+  if (user === null) {
+    return false;
+  }
+  return user.role === 'admin' || user.userId === authorId;
+};
+
+const toAuthor = (row: JourneyDetailRow) => {
+  return {
+    id: Number(row.author_id),
+    displayName: row.display_name,
+    avatarUrl: row.avatar_path === null ? null : Route.url('v1.avatars.show', { path: row.avatar_path }),
+  };
+};
+
+const toJourneyDetailBase = (row: JourneyDetailRow) => {
+  return {
+    id: Number(row.id),
+    title: row.title,
+    summary: row.summary,
+    visibility: row.visibility,
+    coverPath: row.cover_path,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+    author: toAuthor(row),
+  };
+};
+
+export const showJourneyV1: Controller = async (ctx) => {
+  const user = resolveOptionalUser(ctx);
+  const journeyId = parseJourneyId(ctx.params.id);
+
+  const journey = await from<JourneyDetailRow>('journeys')
+    .select(
+      'journeys.id',
+      'journeys.author_id',
+      'journeys.title',
+      'journeys.summary',
+      'journeys.cover_path',
+      'journeys.visibility',
+      'journeys.created_at',
+      'journeys.updated_at',
+      'users.display_name',
+      'users.avatar_path',
+    )
+    .join('users', 'users.id', 'journeys.author_id', 'INNER')
+    .where('journeys.id', '=', journeyId)
+    .first(kernel.db);
+
+  if (journey === null || !canReadJourney(user, Number(journey.author_id), journey.visibility)) {
+    throw new HttpError(404, 'NOT_FOUND', 'Carnet introuvable');
+  }
+
+  const [steps, commentCountRow] = await Promise.all([
+    from<StepRow>('steps')
+      .select('id', 'title', 'description', 'photo_path', 'position', 'step_date', 'created_at')
+      .where('journey_id', '=', journeyId)
+      .orderBy('position', 'ASC', ['position'])
+      .execute(kernel.db),
+    from<{ total: string }>('comments')
+      .aggregate('COUNT', 'id', 'total')
+      .where('journey_id', '=', journeyId)
+      .whereNull('deleted_at')
+      .first(kernel.db),
+  ]);
+
+  return json({
+    ...toJourneyDetailBase(journey),
+    steps: steps.map((step) => ({
+      id: Number(step.id),
+      title: step.title,
+      description: step.description,
+      photoPath: step.photo_path,
+      position: step.position,
+      stepDate: step.step_date,
+      createdAt: step.created_at,
+    })),
+    commentsCount: commentCountRow === null ? 0 : Number(commentCountRow.total),
+  });
+};
+
+export const showJourneyV2: Controller = async (ctx) => {
+  const user = resolveOptionalUser(ctx);
+  const journeyId = parseJourneyId(ctx.params.id);
+
+  // Un seul aller-retour vers la base grâce aux jointures et alias explicites.
+  const rows = await from<JourneyV2DetailRow>('journeys')
+    .select(
+      'journeys.id',
+      'journeys.author_id',
+      'journeys.title',
+      'journeys.summary',
+      'journeys.cover_path',
+      'journeys.visibility',
+      'journeys.created_at',
+      'journeys.updated_at',
+      'users.display_name',
+      'users.avatar_path',
+    )
+    .selectAs('steps.id', 'step_id')
+    .selectAs('steps.title', 'step_title')
+    .selectAs('steps.description', 'step_description')
+    .selectAs('steps.photo_path', 'step_photo_path')
+    .selectAs('steps.position', 'step_position')
+    .selectAs('steps.step_date', 'step_date')
+    .selectAs('steps.created_at', 'step_created_at')
+    .selectAs('comments.id', 'comment_id')
+    .selectAs('comments.author_id', 'comment_author_id')
+    .selectAs('comments.content', 'comment_content')
+    .selectAs('comments.created_at', 'comment_created_at')
+    .selectAs('comments.deleted_at', 'comment_deleted_at')
+    .join('users', 'users.id', 'journeys.author_id', 'INNER')
+    .join('steps', 'steps.journey_id', 'journeys.id', 'LEFT')
+    .join('comments', 'comments.journey_id', 'journeys.id', 'LEFT')
+    .where('journeys.id', '=', journeyId)
+    .execute(kernel.db);
+
+  if (rows.length === 0 || !canReadJourney(user, Number(rows[0].author_id), rows[0].visibility)) {
+    throw new HttpError(404, 'NOT_FOUND', 'Carnet introuvable');
+  }
+
+  const stepsById = new Map<
+    number,
+    {
+      id: number;
+      title: string;
+      description: string;
+      photoPath: string | null;
+      position: number;
+      stepDate: Date | string;
+      createdAt: Date | string;
+    }
+  >();
+
+  const commentsById = new Map<
+    number,
+    {
+      id: number;
+      authorId: number;
+      content: string;
+      createdAt: Date | string;
+    }
+  >();
+
+  for (const row of rows) {
+    if (row.step_id !== null && row.step_title !== null && row.step_position !== null && row.step_date !== null && row.step_created_at !== null) {
+      const stepId = Number(row.step_id);
+      if (!stepsById.has(stepId)) {
+        stepsById.set(stepId, {
+          id: stepId,
+          title: row.step_title,
+          description: row.step_description ?? '',
+          photoPath: row.step_photo_path,
+          position: row.step_position,
+          stepDate: row.step_date,
+          createdAt: row.step_created_at,
+        });
+      }
+    }
+
+    if (
+      row.comment_id !== null &&
+      row.comment_deleted_at === null &&
+      row.comment_author_id !== null &&
+      row.comment_content !== null &&
+      row.comment_created_at !== null
+    ) {
+      const commentId = Number(row.comment_id);
+      if (!commentsById.has(commentId)) {
+        commentsById.set(commentId, {
+          id: commentId,
+          authorId: Number(row.comment_author_id),
+          content: row.comment_content,
+          createdAt: row.comment_created_at,
+        });
+      }
+    }
+  }
+
+  const steps = [...stepsById.values()].sort((a, b) => a.position - b.position);
+  const comments = [...commentsById.values()].sort(
+    (a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime(),
+  );
+
+  return json({
+    ...toJourneyDetailBase(rows[0]),
+    steps,
+    comments,
+    commentsCount: comments.length,
   });
 };

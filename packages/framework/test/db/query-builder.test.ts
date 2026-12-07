@@ -170,6 +170,17 @@ describe('Query Builder — Sécurité et tentatives d\'injection (1.22)', () =>
     );
   });
 
+  it('sélectionne des colonnes avec alias via selectAs et rejette les alias invalides', () => {
+    const compiled = from('journeys')
+      .select('journeys.id')
+      .selectAs('steps.id', 'step_id')
+      .selectAs('comments.id', 'comment_id')
+      .toSql();
+    expect(compiled.text).toBe('SELECT journeys.id, steps.id AS step_id, comments.id AS comment_id FROM journeys');
+    expect(() => from('users').selectAs('id', 'bad alias')).toThrow('Identifiant SQL invalide');
+    expect(() => from('users').selectAs('id; DROP TABLE users', 'ok')).toThrow('Identifiant SQL invalide');
+  });
+
   it('rejette les valeurs limit et offset invalides', () => {
     expect(() => from('users').limit(-1)).toThrow('LIMIT doit être un entier positif ou nul');
     expect(() => from('users').limit(1.5)).toThrow('LIMIT doit être un entier positif ou nul');

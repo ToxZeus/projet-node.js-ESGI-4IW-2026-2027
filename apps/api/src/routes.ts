@@ -1,5 +1,5 @@
 import { Route } from '@projet/framework';
-import { listJourneysV1, listJourneysV2 } from './journeys.ts';
+import { listJourneysV1, listJourneysV2, showJourneyV1, showJourneyV2 } from './journeys.ts';
 import { adminOnly, authenticated } from './middlewares.ts';
 import { avatarUpload, editAvatar, editProfile, logout, serveAvatars, showProfile } from './profile.ts';
 import { login, register } from './users.ts';
@@ -30,6 +30,7 @@ export const routes = (): void => {
       Route.post('/auth/login', login).name('auth.login');
       Route.get('/avatars/{path*}', serveAvatars).name('avatars.show');
       Route.get('/journeys', listJourneysV1).name('journeys.index');
+      Route.get('/journeys/{id}', showJourneyV1).name('journeys.show');
     });
 
     authenticatedRoutes(() => {
@@ -49,6 +50,7 @@ export const routes = (): void => {
     publicRoutes(() => {
       // Liste et détail des carnets (forme détaillée).
       Route.get('/journeys', listJourneysV2).name('journeys.index');
+      Route.get('/journeys/{id}', showJourneyV2).name('journeys.show');
     });
   });
 };

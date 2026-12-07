@@ -101,6 +101,7 @@ const buildReturningSql = (columns: string[]): string => {
 
 export interface SelectQuery<T> {
   select: (...columns: string[]) => SelectQuery<T>;
+  selectAs: (column: string, alias: string) => SelectQuery<T>;
   aggregate: (fn: AggregateFunction, column: string, alias?: string) => SelectQuery<T>;
   join: (table: string, leftColumn: string, rightColumn: string, type?: JoinType) => SelectQuery<T>;
   where: (column: string, operator: WhereOperator, value: unknown) => SelectQuery<T>;
@@ -144,6 +145,10 @@ export const from = <T = Record<string, unknown>>(table: string): SelectQuery<T>
       for (const col of columns) {
         selectedColumns.push(assertIdentifier(col));
       }
+      return builder;
+    },
+    selectAs: (column, alias) => {
+      selectedColumns.push(`${assertIdentifier(column)} AS ${assertSimpleIdentifier(alias)}`);
       return builder;
     },
     aggregate: (fn, column, alias) => {
