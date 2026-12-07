@@ -1,5 +1,6 @@
 import { Route } from '@projet/framework';
 import { adminOnly, authenticated } from './middlewares.ts';
+import { login, register } from './users.ts';
 
 type Declare = () => void;
 
@@ -23,6 +24,8 @@ export const routes = (): void => {
   Route.group({ version: 'v1', name: 'v1.' }, () => {
     publicRoutes(() => {
       // Inscription, connexion ; liste et détail des carnets publics (forme réduite).
+      Route.post('/auth/register', register).name('auth.register');
+      Route.post('/auth/login', login).name('auth.login');
     });
 
     authenticatedRoutes(() => {
