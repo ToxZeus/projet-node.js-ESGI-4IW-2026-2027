@@ -1,20 +1,26 @@
-import type { Context, Controller, Query, SelectQuery, SortDirection, TokenPayload } from '@projet/framework';
+import { join } from 'node:path';
+import type { Context, Controller, DatabaseClient, Query, SelectQuery, SortDirection, TokenPayload } from '@projet/framework';
 import {
   defaultValue,
   enumOf,
   from,
   HttpError,
+  insertInto,
   integer,
   json,
   object,
   optional,
   Route,
   string,
+  updateTable,
+  upload,
   validate,
   verifyToken,
 } from '@projet/framework';
-import { config, pagination, visibilities } from './config.ts';
+import { currentUserId, parseId } from './access.ts';
+import { config, pagination, uploadFolders, visibilities } from './config.ts';
 import type { Visibility } from './config.ts';
+import { acceptForm, formatDate, pickFile, tagList } from './form.ts';
 import { kernel } from './kernel.ts';
 
 const SORT_FIELDS = ['createdAt', 'stepsCount', 'commentsCount'] as const;
@@ -431,15 +437,8 @@ export const listJourneysV2: Controller = async (ctx) => {
   });
 };
 
-const parseJourneyId = (raw: string | undefined): number => {
-  if (raw === undefined || !/^\d+$/.test(raw)) {
-    throw new HttpError(404, 'NOT_FOUND', 'Carnet introuvable');
-  }
-  const id = Number(raw);
-  if (!Number.isSafeInteger(id) || id <= 0) {
-    throw new HttpError(404, 'NOT_FOUND', 'Carnet introuvable');
-  }
-  return id;
+export const parseJourneyId = (raw: string | undefined): number => {
+  return parseId(raw, 'Carnet introuvable');
 };
 
 const canReadJourney = (user: TokenPayload | null, authorId: number, visibility: Visibility): boolean => {
@@ -473,11 +472,8 @@ const toJourneyDetailBase = (row: JourneyDetailRow) => {
   };
 };
 
-export const showJourneyV1: Controller = async (ctx) => {
-  const user = resolveOptionalUser(ctx);
-  const journeyId = parseJourneyId(ctx.params.id);
-
-  const journey = await from<JourneyDetailRow>('journeys')
+const findJourneyRow = (client: DatabaseClient, journeyId: number): Promise<JourneyDetailRow | null> => {
+  return from<JourneyDetailRow>('journeys')
     .select(
       'journeys.id',
       'journeys.author_id',
@@ -492,8 +488,14 @@ export const showJourneyV1: Controller = async (ctx) => {
     )
     .join('users', 'users.id', 'journeys.author_id', 'INNER')
     .where('journeys.id', '=', journeyId)
-    .first(kernel.db);
+    .first(client);
+};
 
+export const showJourneyV1: Controller = async (ctx) => {
+  const user = resolveOptionalUser(ctx);
+  const journeyId = parseJourneyId(ctx.params.id);
+
+  const journey = await findJourneyRow(kernel.db, journeyId);
   if (journey === null || !canReadJourney(user, Number(journey.author_id), journey.visibility)) {
     throw new HttpError(404, 'NOT_FOUND', 'Carnet introuvable');
   }
@@ -519,7 +521,7 @@ export const showJourneyV1: Controller = async (ctx) => {
       description: step.description,
       photoPath: step.photo_path,
       position: step.position,
-      stepDate: step.step_date,
+      stepDate: formatDate(step.step_date),
       createdAt: step.created_at,
     })),
     commentsCount: commentCountRow === null ? 0 : Number(commentCountRow.total),
@@ -574,7 +576,7 @@ export const showJourneyV2: Controller = async (ctx) => {
       description: string;
       photoPath: string | null;
       position: number;
-      stepDate: Date | string;
+      stepDate: string;
       createdAt: Date | string;
     }
   >();
@@ -599,7 +601,7 @@ export const showJourneyV2: Controller = async (ctx) => {
           description: row.step_description ?? '',
           photoPath: row.step_photo_path,
           position: row.step_position,
-          stepDate: row.step_date,
+          stepDate: formatDate(row.step_date),
           createdAt: row.step_created_at,
         });
       }
@@ -635,4 +637,92 @@ export const showJourneyV2: Controller = async (ctx) => {
     comments,
     commentsCount: comments.length,
   });
+};
+
+// --- Écriture (création, accès du propriétaire) ---
+
+const coversDir = join(config.uploadDir, uploadFolders.covers);
+
+export const TAG_LIMITS = { max: 10, maxLength: 30 } as const;
+
+// L'auteur n'apparaît pas dans le schéma : il vient du jeton, un champ authorId envoyé par le client est ignoré.
+const createJourneySchema = object({
+  title: string({ min: 1, max: 200, pattern: /\S/ }),
+  summary: defaultValue(string({ max: 2000 }), ''),
+  visibility: defaultValue(enumOf(visibilities), 'private'),
+  tags: defaultValue(tagList(TAG_LIMITS), []),
+});
+
+// Couverture : champ « cover » d'un formulaire multipart, facultatif. Sans image, le corps peut être du JSON.
+export const coverUpload = acceptForm(
+  upload({ dir: coversDir, maxBytes: config.uploadMaxBytes, allowedTypes: config.uploadAllowedTypes, maxFiles: 1 }),
+);
+
+// Crée les tags manquants (un tag créé en même temps par une autre requête est ignoré, pas en erreur),
+// puis les rattache au carnet.
+const attachTags = async (client: DatabaseClient, journeyId: number, tags: string[]): Promise<void> => {
+  if (tags.length === 0) {
+    return;
+  }
+  for (const name of tags) {
+    await insertInto('tags', { name }).onConflictDoNothing('name').execute(client);
+  }
+  const rows = await from<{ id: string }>('tags').select('id').whereIn('name', tags).execute(client);
+  for (const row of rows) {
+    await insertInto('journey_tags', { journey_id: journeyId, tag_id: row.id }).execute(client);
+  }
+};
+
+export const createJourney: Controller = async (ctx) => {
+  const userId = currentUserId(ctx);
+  const data = validate(createJourneySchema, ctx.body);
+  const cover = pickFile(ctx.files, 'cover');
+
+  // Une seule transaction : si l'enregistrement des tags échoue, le carnet n'est pas créé, et le middleware
+  // d'upload supprime la couverture reçue.
+  const journey = await kernel.db.transaction(async (client) => {
+    const [created] = await insertInto<{ id: string }>('journeys', {
+      author_id: userId,
+      title: data.title.trim(),
+      summary: data.summary.trim(),
+      visibility: data.visibility,
+      cover_path: cover?.filename ?? null,
+    })
+      .returning('id')
+      .execute(client);
+    const journeyId = Number(created.id);
+    await attachTags(client, journeyId, data.tags);
+    return findJourneyRow(client, journeyId);
+  });
+
+  if (journey === null) {
+    throw new HttpError(500, 'INTERNAL_ERROR', 'Carnet créé mais introuvable');
+  }
+
+  const response = json(
+    {
+      ...toJourneyDetailBase(journey),
+      tags: [...data.tags].sort(),
+      steps: [],
+      commentsCount: 0,
+    },
+    201,
+  );
+  response.headers.Location = Route.url('v1.journeys.show', { id: String(journey.id) });
+  return response;
+};
+
+// À appeler au début d'une transaction qui modifie un carnet ou ses étapes. Vérifie que l'utilisateur en est
+// l'auteur et verrouille la ligne du carnet jusqu'à la fin de la transaction : deux modifications simultanées
+// des étapes d'un même carnet passent l'une après l'autre, sans se marcher dessus. updated_at est mis à jour.
+// Un carnet qui n'est pas le sien donne le même 404 qu'un carnet inexistant : son existence n'est pas révélée.
+export const lockOwnedJourney = async (client: DatabaseClient, journeyId: number, userId: number): Promise<void> => {
+  const rows = await updateTable('journeys', { updated_at: new Date() })
+    .where('id', '=', journeyId)
+    .where('author_id', '=', userId)
+    .returning('id')
+    .execute(client);
+  if (rows.length === 0) {
+    throw new HttpError(404, 'NOT_FOUND', 'Carnet introuvable');
+  }
 };

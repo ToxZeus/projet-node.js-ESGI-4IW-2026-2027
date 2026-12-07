@@ -1,7 +1,8 @@
 import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { Context, Controller, HttpResponse } from '@projet/framework';
+import type { Controller, HttpResponse } from '@projet/framework';
 import { from, HttpError, json, object, respond, Route, serveFiles, string, updateTable, upload, validate } from '@projet/framework';
+import { currentUserId } from './access.ts';
 import { config, uploadFolders } from './config.ts';
 import { kernel } from './kernel.ts';
 
@@ -30,14 +31,6 @@ const toProfile = (row: ProfileRow) => {
     role: row.role,
     avatarUrl: row.avatar_path === null ? null : Route.url('v1.avatars.show', { path: row.avatar_path }),
   };
-};
-
-// Utilisateur du jeton : ces routes sont dans le groupe authentifié, ctx.user est donc toujours rempli.
-const currentUserId = (ctx: Context): number => {
-  if (ctx.user === null) {
-    throw new HttpError(401, 'UNAUTHORIZED', 'Jeton absent');
-  }
-  return ctx.user.userId;
 };
 
 // Un jeton valide dont le compte n'existe plus est traité comme un jeton invalide.

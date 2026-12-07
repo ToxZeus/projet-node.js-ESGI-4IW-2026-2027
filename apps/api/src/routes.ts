@@ -1,5 +1,5 @@
 import { Route } from '@projet/framework';
-import { listJourneysV1, listJourneysV2, showJourneyV1, showJourneyV2 } from './journeys.ts';
+import { coverUpload, createJourney, listJourneysV1, listJourneysV2, showJourneyV1, showJourneyV2 } from './journeys.ts';
 import { adminOnly, authenticated } from './middlewares.ts';
 import { avatarUpload, editAvatar, editProfile, logout, serveAvatars, showProfile } from './profile.ts';
 import { login, register } from './users.ts';
@@ -39,6 +39,7 @@ export const routes = (): void => {
       Route.patch('/me', editProfile).name('me.update');
       Route.put('/me/avatar', editAvatar).name('me.avatar').middleware(avatarUpload);
       Route.post('/auth/logout', logout).name('auth.logout');
+      Route.post('/journeys', createJourney).name('journeys.store').middleware(coverUpload);
     });
 
     adminRoutes(() => {
