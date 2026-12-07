@@ -1,5 +1,5 @@
 import { Route } from '@projet/framework';
-import { listJourneysV1 } from './journeys.ts';
+import { listJourneysV1, listJourneysV2 } from './journeys.ts';
 import { adminOnly, authenticated } from './middlewares.ts';
 import { avatarUpload, editAvatar, editProfile, logout, serveAvatars, showProfile } from './profile.ts';
 import { login, register } from './users.ts';
@@ -48,6 +48,7 @@ export const routes = (): void => {
   Route.group({ version: 'v2', name: 'v2.' }, () => {
     publicRoutes(() => {
       // Liste et détail des carnets (forme détaillée).
+      Route.get('/journeys', listJourneysV2).name('journeys.index');
     });
   });
 };
