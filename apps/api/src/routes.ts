@@ -1,4 +1,5 @@
 import { Route } from '@projet/framework';
+import { listJourneysV1 } from './journeys.ts';
 import { adminOnly, authenticated } from './middlewares.ts';
 import { avatarUpload, editAvatar, editProfile, logout, serveAvatars, showProfile } from './profile.ts';
 import { login, register } from './users.ts';
@@ -28,6 +29,7 @@ export const routes = (): void => {
       Route.post('/auth/register', register).name('auth.register');
       Route.post('/auth/login', login).name('auth.login');
       Route.get('/avatars/{path*}', serveAvatars).name('avatars.show');
+      Route.get('/journeys', listJourneysV1).name('journeys.index');
     });
 
     authenticatedRoutes(() => {
