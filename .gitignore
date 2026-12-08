@@ -13,6 +13,9 @@ coverage/
 .env.*
 !.env.example
 
+# Réglages Docker propres à un serveur (voir deploy/docker-compose.override.example.yml)
+docker-compose.override.yml
+
 # Fichiers téléversés et données de base
 uploads/
 storage/

@@ -1,0 +1,28 @@
+# Déploiement sur un serveur qui a déjà son propre reverse proxy en conteneur (Caddy, Traefik, nginx...).
+#
+# 1. Copier ce fichier à la racine du dépôt sous le nom docker-compose.override.yml
+#    (Compose le lit automatiquement ; il n'est pas versionné).
+# 2. Remplacer caddy_default par le réseau Docker du reverse proxy existant (docker network ls).
+# 3. Laisser COMPOSE_PROFILES vide dans .env : le Caddy du projet n'est pas lancé.
+# 4. docker compose up -d --build --wait
+# 5. Dans la configuration du reverse proxy existant, envoyer le domaine de l'API vers projet-api:3000.
+#    Exemple pour Caddy (sans « encode » : l'API compresse déjà ses réponses) :
+#
+#      api.exemple.fr {
+#        reverse_proxy projet-api:3000
+#      }
+#
+# TRUST_PROXY reste actif : le reverse proxy transmet l'adresse du client dans X-Forwarded-For.
+
+services:
+  api:
+    networks:
+      default: {}
+      reverse-proxy:
+        # Nom sous lequel le reverse proxy joint l'API, choisi pour ne pas entrer en conflit avec ses autres sites.
+        aliases: [projet-api]
+
+networks:
+  reverse-proxy:
+    name: caddy_default
+    external: true
