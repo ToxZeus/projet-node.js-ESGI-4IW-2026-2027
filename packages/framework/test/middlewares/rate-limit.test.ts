@@ -7,6 +7,7 @@ import type { RateLimiter } from '../../src/middlewares/rate-limit.ts';
 import { createRateLimiter } from '../../src/middlewares/rate-limit.ts';
 import { json } from '../../src/http/response.ts';
 import { Route } from '../../src/routing/routes.ts';
+import { trustProxy } from '../../src/middlewares/trust-proxy.ts';
 
 let server: Server;
 let limiter: RateLimiter;
@@ -142,5 +143,60 @@ describe('rate limit sans adresse IP', () => {
 
     expect(calls).toBe(1);
     expect(blocked.response.statusCode).toBe(429);
+  });
+});
+
+describe('rate limit derrière un reverse proxy', () => {
+  afterEach(() => {
+    Route.clear();
+  });
+
+  const serve = async (enabled: boolean): Promise<{ call: (forwardedFor: string) => Promise<number>; close: () => void }> => {
+    Route.get('/users', () => json({ ok: true }));
+    const proxyLimiter = createRateLimiter(1, 60_000);
+    const proxyServer = createServer((request, response) =>
+      handleRequest(request, response, [trustProxy(enabled), proxyLimiter.middleware], true),
+    );
+    await new Promise<void>((resolve) => {
+      proxyServer.listen(0, '127.0.0.1', resolve);
+    });
+    const address = proxyServer.address();
+    if (address === null || typeof address === 'string') {
+      throw new Error('Adresse du serveur introuvable');
+    }
+    return {
+      call: async (forwardedFor) => {
+        const result = await fetch(`http://127.0.0.1:${address.port}/v1/users`, { headers: { 'X-Forwarded-For': forwardedFor } });
+        await result.text();
+        return result.status;
+      },
+      close: () => {
+        proxyLimiter.stop();
+        proxyServer.close();
+      },
+    };
+  };
+
+  it('compte chaque client séparément quand le proxy est de confiance', async () => {
+    const { call, close } = await serve(true);
+    try {
+      expect(await call('203.0.113.1')).toBe(200);
+      expect(await call('203.0.113.2')).toBe(200);
+      expect(await call('203.0.113.1')).toBe(429);
+      // Le client ne peut pas changer de quota en ajoutant une fausse adresse devant celle écrite par le proxy.
+      expect(await call('198.51.100.9, 203.0.113.2')).toBe(429);
+    } finally {
+      close();
+    }
+  });
+
+  it("ignore X-Forwarded-For sans proxy de confiance : l'en-tête ne contourne pas la limite", async () => {
+    const { call, close } = await serve(false);
+    try {
+      expect(await call('203.0.113.1')).toBe(200);
+      expect(await call('203.0.113.2')).toBe(429);
+    } finally {
+      close();
+    }
   });
 });

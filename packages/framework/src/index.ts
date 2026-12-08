@@ -30,6 +30,7 @@ export * from './middlewares/cors.ts';
 export * from './middlewares/logger.ts';
 export * from './middlewares/rate-limit.ts';
 export * from './middlewares/security-headers.ts';
+export * from './middlewares/trust-proxy.ts';
 
 // Validation
 export * from './validation/schema.ts';

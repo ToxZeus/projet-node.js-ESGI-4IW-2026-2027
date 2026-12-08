@@ -14,6 +14,7 @@ export interface Config {
   securityHeaders: Record<string, string>;
   rateLimitMax: number;
   rateLimitWindowMs: number;
+  trustProxy: boolean;
   apiDefaultVersion: string;
 }
 
@@ -49,6 +50,7 @@ export const loadConfig = (): Config => {
     },
     rateLimitMax: Number(process.env.RATE_LIMIT_MAX ?? 100),
     rateLimitWindowMs: Number(process.env.RATE_LIMIT_WINDOW_MS ?? 60000),
+    trustProxy: process.env.TRUST_PROXY === 'true',
     apiDefaultVersion: process.env.API_DEFAULT_VERSION ?? 'v1',
   };
 

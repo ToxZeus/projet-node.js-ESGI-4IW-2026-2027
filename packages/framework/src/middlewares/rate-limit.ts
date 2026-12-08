@@ -12,7 +12,7 @@ export const createRateLimiter = (max: number, windowMs: number): RateLimiter =>
   const timers = new Set<NodeJS.Timeout>();
 
   const middleware: Middleware = async (ctx, next) => {
-    const ip = ctx.request.socket.remoteAddress ?? 'inconnue';
+    const ip = ctx.ip;
     const now = Date.now();
     const list = hits.get(ip) ?? [];
 

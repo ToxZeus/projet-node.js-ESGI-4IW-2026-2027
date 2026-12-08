@@ -8,6 +8,8 @@ import type { RouteDefinition } from '../routing/router.ts';
 export interface Context {
   request: IncomingMessage;
   response: ServerResponse;
+  // Adresse du client : celle de la connexion, ou celle transmise par un reverse proxy de confiance (trustProxy).
+  ip: string;
   params: Record<string, string>;
   query: Query;
   user: TokenPayload | null;
@@ -24,6 +26,7 @@ export const createContext = (
   return {
     request,
     response,
+    ip: request.socket.remoteAddress ?? 'inconnue',
     params,
     query: parseQuery(request.url ?? '/'),
     user: null,
