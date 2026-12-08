@@ -1,0 +1,57 @@
+name: Déploiement
+
+# Déploie automatiquement main en production quand la CI a réussi sur un push (donc après chaque merge).
+# Lançable aussi à la main depuis l'onglet Actions : status, logs ou deploy.
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      action:
+        description: Action à lancer sur le serveur
+        type: choice
+        options: [status, logs, deploy]
+        default: status
+
+# Un seul déploiement à la fois, sans annuler celui en cours.
+concurrency:
+  group: production
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  serveur:
+    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      ACTION: ${{ github.event_name == 'workflow_dispatch' && inputs.action || 'deploy' }}
+    steps:
+      # Secrets du dépôt (Settings > Secrets and variables > Actions) :
+      # DEPLOY_SSH_KEY (clé privée, limitée à deploy/deploy.sh sur le serveur), DEPLOY_HOST, DEPLOY_USER,
+      # DEPLOY_KNOWN_HOSTS (empreinte du serveur : la connexion échoue si ce n'est pas lui).
+      - name: Préparer la connexion SSH
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
+
+      - name: Lancer « ${{ env.ACTION }} » sur le serveur
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+        run: |
+          ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=20 \
+            "$DEPLOY_USER@$DEPLOY_HOST" "$ACTION"
+
+      - name: Supprimer la clé
+        if: always()
+        run: rm -f ~/.ssh/deploy_key
