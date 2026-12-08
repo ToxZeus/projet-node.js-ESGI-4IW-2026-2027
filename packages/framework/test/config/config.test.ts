@@ -13,6 +13,7 @@ describe('loadConfig', () => {
     vi.stubEnv('CORS_ENABLED', undefined);
     vi.stubEnv('CORS_ORIGINS', undefined);
     vi.stubEnv('API_DEFAULT_VERSION', undefined);
+    vi.stubEnv('TRUST_PROXY', undefined);
 
     const config = loadConfig();
 
@@ -22,6 +23,7 @@ describe('loadConfig', () => {
     expect(config.corsEnabled).toBe(false);
     expect(config.corsOrigins).toEqual([]);
     expect(config.apiDefaultVersion).toBe('v1');
+    expect(config.trustProxy).toBe(false);
   });
 
   it('ne donne aucune valeur par défaut aux secrets', () => {
@@ -37,9 +39,11 @@ describe('loadConfig', () => {
   it('lit les variables et convertit les nombres', () => {
     vi.stubEnv('PORT', '8080');
     vi.stubEnv('JWT_SECRET', 'mon-secret');
+    vi.stubEnv('TRUST_PROXY', 'true');
 
     const config = loadConfig();
 
+    expect(config.trustProxy).toBe(true);
     expect(config.port).toBe(8080);
     expect(config.jwtSecret).toBe('mon-secret');
   });

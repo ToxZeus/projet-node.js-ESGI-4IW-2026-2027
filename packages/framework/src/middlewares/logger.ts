@@ -30,7 +30,7 @@ export const logger = (writer: LogWriter = defaultWriter): Middleware => {
         url: ctx.request.url ?? '/',
         status: ctx.response.statusCode,
         durationMs,
-        ip: ctx.request.socket.remoteAddress ?? 'inconnue',
+        ip: ctx.ip,
         userAgent: typeof userAgentHeader === 'string' ? userAgentHeader : '',
         routeName: ctx.route?.name ?? null,
       });

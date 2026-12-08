@@ -7,6 +7,7 @@ import { json } from '../../src/http/response.ts';
 import { HttpError } from '../../src/http/errors.ts';
 import { handleRequest } from '../../src/routing/pipeline.ts';
 import { Route } from '../../src/routing/routes.ts';
+import { trustProxy } from '../../src/middlewares/trust-proxy.ts';
 
 const callServer = async (
   middleware: ReturnType<typeof logger>,
@@ -107,5 +108,20 @@ describe('logger sans URL, méthode ni adresse', () => {
 
     expect(entries).toHaveLength(1);
     expect(entries[0]).toMatchObject({ method: 'GET', url: '/', ip: 'inconnue', userAgent: '', routeName: null });
+  });
+});
+
+describe('logger derrière un reverse proxy', () => {
+  it("journalise l'adresse du client transmise par le proxy", async () => {
+    const entries: LogEntry[] = [];
+    const ctx = bareContext();
+    ctx.request.headers['x-forwarded-for'] = '203.0.113.7';
+
+    await logger((entry) => entries.push(entry))(ctx, async () => {
+      await trustProxy(true)(ctx, async () => {});
+    });
+    ctx.response.emit('close');
+
+    expect(entries[0].ip).toBe('203.0.113.7');
   });
 });

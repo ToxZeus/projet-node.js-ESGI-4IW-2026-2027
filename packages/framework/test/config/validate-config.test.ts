@@ -18,6 +18,7 @@ const validConfig: Config = {
   securityHeaders: {},
   rateLimitMax: 100,
   rateLimitWindowMs: 60000,
+  trustProxy: false,
   apiDefaultVersion: 'v1',
 };
 

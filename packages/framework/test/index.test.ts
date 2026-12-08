@@ -55,6 +55,7 @@ describe('API publique du framework', () => {
       'logger',
       'createRateLimiter',
       'securityHeaders',
+      'trustProxy',
       'jsonBody',
       'upload',
       'serveFiles',
