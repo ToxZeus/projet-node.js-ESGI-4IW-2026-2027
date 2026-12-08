@@ -1,6 +1,11 @@
-# API + PostgreSQL. Démarrage : docker compose up -d --build --wait
+# API + PostgreSQL, et en option le reverse proxy HTTPS Caddy. Démarrage : docker compose up -d --build --wait
 # (--wait échoue si l'API ou la base ne devient pas saine au démarrage).
 # Les secrets viennent du fichier .env (jamais versionné) : voir .env.example.
+#
+# Deux façons de déployer :
+# - serveur vierge : COMPOSE_PROFILES=caddy et DOMAIN dans .env, le Caddy du projet obtient le certificat HTTPS ;
+# - serveur qui a déjà son reverse proxy : sans profil, Caddy n'est pas lancé. L'API rejoint le réseau
+#   du proxy existant grâce à un docker-compose.override.yml (voir deploy/docker-compose.override.example.yml).
 
 services:
   db:
@@ -38,7 +43,7 @@ services:
       DATABASE_URL: postgres://${POSTGRES_USER:-projet}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-projet}
       JWT_SECRET: ${JWT_SECRET:?JWT_SECRET est obligatoire (voir .env.example)}
       UPLOAD_DIR: /app/uploads
-      # L'API n'est joignable que par Caddy (et 127.0.0.1 sur l'hôte) : l'adresse du client vient de X-Forwarded-For.
+      # L'API n'est joignable que par le reverse proxy (et 127.0.0.1 sur l'hôte) : l'adresse du client vient de X-Forwarded-For.
       TRUST_PROXY: 'true'
     volumes:
       - uploads:/app/uploads
@@ -48,14 +53,21 @@ services:
     # Plus long que le délai d'arrêt gracieux du kernel (10 s) : les requêtes en cours ont le temps de finir.
     stop_grace_period: 15s
 
+  # Lancé seulement avec le profil « caddy » (COMPOSE_PROFILES=caddy dans .env, ou --profile caddy).
   caddy:
     image: caddy:2-alpine
+    profiles: [caddy]
     restart: unless-stopped
     depends_on:
       api:
         condition: service_healthy
     environment:
-      DOMAIN: ${DOMAIN:?DOMAIN est obligatoire pour le HTTPS (voir .env.example)}
+      DOMAIN: ${DOMAIN:-}
+    # DOMAIN n'est vérifié qu'ici : un ${DOMAIN:?} serait exigé par Compose même quand Caddy n'est pas lancé.
+    command:
+      - sh
+      - -c
+      - test -n "$$DOMAIN" || { echo 'DOMAIN est obligatoire pour le HTTPS (voir .env.example)' >&2; exit 1; }; exec caddy run --config /etc/caddy/Caddyfile --adapter caddyfile
     ports:
       - '80:80'
       - '443:443'

@@ -1,4 +1,6 @@
 # Service systemd pour démarrer automatiquement la pile Docker Compose au boot du serveur.
+# Les services lancés dépendent du .env du dépôt : avec COMPOSE_PROFILES=caddy, le reverse proxy du projet
+# démarre aussi ; sans, seulement la base et l'API.
 # Installation sur le serveur :
 #   1. Adapter WorkingDirectory au chemin du dépôt sur le serveur
 #   2. sudo cp deploy/projet-api.service /etc/systemd/system/projet-api.service
