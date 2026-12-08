@@ -20,6 +20,7 @@ import {
   validate,
 } from '@projet/framework';
 import { canReadJourney, currentUserId, parseId, resolveOptionalUser } from './access.ts';
+import { escapeHtml } from './comments.ts';
 import { config, pagination, uploadFolders, visibilities } from './config.ts';
 import type { Visibility } from './config.ts';
 import { acceptForm, formatDate, pickFile, tagList } from './form.ts';
@@ -591,7 +592,7 @@ export const showJourneyV2: Controller = async (ctx) => {
         commentsById.set(commentId, {
           id: commentId,
           authorId: Number(row.comment_author_id),
-          content: row.comment_content,
+          content: escapeHtml(row.comment_content),
           createdAt: row.comment_created_at,
         });
       }

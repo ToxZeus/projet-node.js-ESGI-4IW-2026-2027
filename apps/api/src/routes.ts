@@ -1,5 +1,6 @@
 import { Route } from '@projet/framework';
 import { listUsers, updateUserRole } from './admin.ts';
+import { createComment, deleteComment, listComments } from './comments.ts';
 import {
   coverUpload,
   createJourney,
@@ -47,6 +48,7 @@ export const routes = (): void => {
       Route.get('/photos/{path*}', servePhoto).name('photos.show');
       Route.get('/journeys', listJourneysV1).name('journeys.index');
       Route.get('/journeys/{id}', showJourneyV1).name('journeys.show');
+      Route.get('/journeys/{id}/comments', listComments).name('comments.index');
     });
 
     authenticatedRoutes(() => {
@@ -61,6 +63,8 @@ export const routes = (): void => {
       Route.delete('/journeys/{id}', deleteJourney).name('journeys.destroy');
       Route.post('/journeys/{id}/steps', addStep).name('steps.store').middleware(photoUpload);
       Route.patch('/journeys/{id}/steps/{stepId}/position', moveStep).name('steps.move');
+      Route.post('/journeys/{id}/comments', createComment).name('comments.store');
+      Route.delete('/journeys/{id}/comments/{commentId}', deleteComment).name('comments.destroy');
     });
 
     adminRoutes(() => {
