@@ -22,6 +22,8 @@ const loginSchema = object({
   password: string({ min: 1, max: 72 }),
 });
 
+const dummyHash = hashPassword('mot-de-passe-factice', config.bcryptCost);
+
 export const register: Controller = async (ctx) => {
   const data = validate(registerSchema, ctx.body);
   const email = data.email.toLowerCase();
@@ -40,7 +42,7 @@ export const register: Controller = async (ctx) => {
     const user = rows[0];
     return json({ id: Number(user.id), email: user.email, displayName: user.display_name, role: user.role }, 201);
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === '23505') {
+    if (error instanceof Error && 'code' in error && error.code === '23505') {
       throw new HttpError(409, 'CONFLICT', 'Inscription impossible avec ces informations');
     }
     throw error;
@@ -55,7 +57,9 @@ export const login: Controller = async (ctx) => {
     .where('email', '=', data.email.toLowerCase())
     .first(kernel.db);
 
-  if (user === null || !(await comparePassword(data.password, user.password_hash))) {
+  const hash = user === null ? await dummyHash : user.password_hash;
+  const valid = await comparePassword(data.password, hash);
+  if (user === null || !valid) {
     throw new HttpError(401, 'INVALID_CREDENTIALS', 'Courriel ou mot de passe incorrect');
   }
 
