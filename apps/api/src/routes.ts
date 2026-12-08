@@ -1,6 +1,17 @@
 import { Route } from '@projet/framework';
 import { listUsers, updateUserRole } from './admin.ts';
-import { coverUpload, createJourney, listJourneysV1, listJourneysV2, showJourneyV1, showJourneyV2 } from './journeys.ts';
+import { createComment, deleteComment, listComments } from './comments.ts';
+import {
+  coverUpload,
+  createJourney,
+  deleteJourney,
+  listJourneysV1,
+  listJourneysV2,
+  replaceJourney,
+  showJourneyV1,
+  showJourneyV2,
+  updateJourney,
+} from './journeys.ts';
 import { serveCover, servePhoto } from './media.ts';
 import { adminOnly, authenticated } from './middlewares.ts';
 import { avatarUpload, editAvatar, editProfile, logout, serveAvatars, showProfile } from './profile.ts';
@@ -37,6 +48,7 @@ export const routes = (): void => {
       Route.get('/photos/{path*}', servePhoto).name('photos.show');
       Route.get('/journeys', listJourneysV1).name('journeys.index');
       Route.get('/journeys/{id}', showJourneyV1).name('journeys.show');
+      Route.get('/journeys/{id}/comments', listComments).name('comments.index');
     });
 
     authenticatedRoutes(() => {
@@ -46,8 +58,13 @@ export const routes = (): void => {
       Route.put('/me/avatar', editAvatar).name('me.avatar').middleware(avatarUpload);
       Route.post('/auth/logout', logout).name('auth.logout');
       Route.post('/journeys', createJourney).name('journeys.store').middleware(coverUpload);
+      Route.put('/journeys/{id}', replaceJourney).name('journeys.replace').middleware(coverUpload);
+      Route.patch('/journeys/{id}', updateJourney).name('journeys.update').middleware(coverUpload);
+      Route.delete('/journeys/{id}', deleteJourney).name('journeys.destroy');
       Route.post('/journeys/{id}/steps', addStep).name('steps.store').middleware(photoUpload);
       Route.patch('/journeys/{id}/steps/{stepId}/position', moveStep).name('steps.move');
+      Route.post('/journeys/{id}/comments', createComment).name('comments.store');
+      Route.delete('/journeys/{id}/comments/{commentId}', deleteComment).name('comments.destroy');
     });
 
     adminRoutes(() => {

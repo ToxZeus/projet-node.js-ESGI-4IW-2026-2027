@@ -1,7 +1,9 @@
+import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Context, Controller, DatabaseClient, Query, SelectQuery, SortDirection, TokenPayload } from '@projet/framework';
 import {
   defaultValue,
+  deleteFrom,
   enumOf,
   from,
   HttpError,
@@ -10,6 +12,7 @@ import {
   json,
   object,
   optional,
+  respond,
   Route,
   string,
   updateTable,
@@ -17,6 +20,7 @@ import {
   validate,
 } from '@projet/framework';
 import { canReadJourney, currentUserId, parseId, resolveOptionalUser } from './access.ts';
+import { escapeHtml } from './comments.ts';
 import { config, pagination, uploadFolders, visibilities } from './config.ts';
 import type { Visibility } from './config.ts';
 import { acceptForm, formatDate, pickFile, tagList } from './form.ts';
@@ -588,7 +592,7 @@ export const showJourneyV2: Controller = async (ctx) => {
         commentsById.set(commentId, {
           id: commentId,
           authorId: Number(row.comment_author_id),
-          content: row.comment_content,
+          content: escapeHtml(row.comment_content),
           createdAt: row.comment_created_at,
         });
       }
@@ -685,6 +689,8 @@ export const createJourney: Controller = async (ctx) => {
 // l'auteur et verrouille la ligne du carnet jusqu'à la fin de la transaction : deux modifications simultanées
 // des étapes d'un même carnet passent l'une après l'autre, sans se marcher dessus. updated_at est mis à jour.
 // Un carnet qui n'est pas le sien donne le même 404 qu'un carnet inexistant : son existence n'est pas révélée.
+const photosDir = join(config.uploadDir, uploadFolders.photos);
+
 export const lockOwnedJourney = async (client: DatabaseClient, journeyId: number, userId: number): Promise<void> => {
   const rows = await updateTable('journeys', { updated_at: new Date() })
     .where('id', '=', journeyId)
@@ -694,4 +700,127 @@ export const lockOwnedJourney = async (client: DatabaseClient, journeyId: number
   if (rows.length === 0) {
     throw new HttpError(404, 'NOT_FOUND', 'Carnet introuvable');
   }
+};
+
+const patchJourneySchema = object({
+  title: optional(string({ min: 1, max: 200, pattern: /\S/ })),
+  summary: optional(string({ max: 2000 })),
+  visibility: optional(enumOf(visibilities)),
+  tags: optional(tagList(TAG_LIMITS)),
+});
+
+interface JourneyUpdateFields {
+  title?: string;
+  summary?: string;
+  visibility?: Visibility;
+  tags?: string[];
+}
+
+const applyJourneyUpdate = async (ctx: Context, fields: JourneyUpdateFields): Promise<ReturnType<typeof json>> => {
+  const userId = currentUserId(ctx);
+  const journeyId = parseJourneyId(ctx.params.id);
+  const cover = pickFile(ctx.files, 'cover');
+
+  const { journey, tags, previousCover } = await kernel.db.transaction(async (client) => {
+    await lockOwnedJourney(client, journeyId, userId);
+
+    const existing = await from<{ cover_path: string | null }>('journeys')
+      .select('cover_path')
+      .where('id', '=', journeyId)
+      .first(client);
+
+    const updates: Record<string, unknown> = {};
+    if (fields.title !== undefined) {
+      updates.title = fields.title.trim();
+    }
+    if (fields.summary !== undefined) {
+      updates.summary = fields.summary.trim();
+    }
+    if (fields.visibility !== undefined) {
+      updates.visibility = fields.visibility;
+    }
+    if (cover !== undefined) {
+      updates.cover_path = cover.filename;
+    }
+
+    if (Object.keys(updates).length > 0) {
+      await updateTable('journeys', updates).where('id', '=', journeyId).execute(client);
+    }
+
+    if (fields.tags !== undefined) {
+      await deleteFrom('journey_tags').where('journey_id', '=', journeyId).execute(client);
+      await attachTags(client, journeyId, fields.tags);
+    }
+
+    const updated = await findJourneyRow(client, journeyId);
+    const tagRows = await from<{ name: string }>('journey_tags')
+      .select('tags.name')
+      .join('tags', 'tags.id', 'journey_tags.tag_id', 'INNER')
+      .where('journey_tags.journey_id', '=', journeyId)
+      .orderBy('tags.name', 'ASC', ['tags.name'])
+      .execute(client);
+
+    return {
+      journey: updated,
+      tags: tagRows.map((row) => row.name),
+      previousCover: existing?.cover_path ?? null,
+    };
+  });
+
+  if (journey === null) {
+    throw new HttpError(404, 'NOT_FOUND', 'Carnet introuvable');
+  }
+
+  if (cover !== undefined && previousCover !== null && previousCover !== cover.filename) {
+    await rm(join(coversDir, previousCover), { force: true });
+  }
+
+  return json({
+    ...toJourneyDetailBase(journey),
+    tags,
+  });
+};
+
+export const replaceJourney: Controller = async (ctx) => {
+  const data = validate(createJourneySchema, ctx.body);
+  return applyJourneyUpdate(ctx, data);
+};
+
+export const updateJourney: Controller = async (ctx) => {
+  const data = validate(patchJourneySchema, ctx.body);
+  return applyJourneyUpdate(ctx, data);
+};
+
+export const deleteJourney: Controller = async (ctx) => {
+  const userId = currentUserId(ctx);
+  const journeyId = parseJourneyId(ctx.params.id);
+
+  const { coverPath, photoPaths } = await kernel.db.transaction(async (client) => {
+    await lockOwnedJourney(client, journeyId, userId);
+
+    const existing = await from<{ cover_path: string | null }>('journeys')
+      .select('cover_path')
+      .where('id', '=', journeyId)
+      .first(client);
+    const stepRows = await from<{ photo_path: string | null }>('steps')
+      .select('photo_path')
+      .where('journey_id', '=', journeyId)
+      .execute(client);
+
+    await deleteFrom('journeys').where('id', '=', journeyId).where('author_id', '=', userId).execute(client);
+
+    return {
+      coverPath: existing?.cover_path ?? null,
+      photoPaths: stepRows.map((row) => row.photo_path).filter((path): path is string => path !== null),
+    };
+  });
+
+  if (coverPath !== null) {
+    await rm(join(coversDir, coverPath), { force: true });
+  }
+  for (const photoPath of photoPaths) {
+    await rm(join(photosDir, photoPath), { force: true });
+  }
+
+  return respond('', 204, 'text');
 };
