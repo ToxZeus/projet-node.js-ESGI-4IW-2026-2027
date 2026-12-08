@@ -38,6 +38,8 @@ services:
       DATABASE_URL: postgres://${POSTGRES_USER:-projet}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-projet}
       JWT_SECRET: ${JWT_SECRET:?JWT_SECRET est obligatoire (voir .env.example)}
       UPLOAD_DIR: /app/uploads
+      # L'API n'est joignable que par Caddy (et 127.0.0.1 sur l'hôte) : l'adresse du client vient de X-Forwarded-For.
+      TRUST_PROXY: 'true'
     volumes:
       - uploads:/app/uploads
     # Publié sur la machine hôte uniquement : le reverse proxy HTTPS (3.3) se place devant.
