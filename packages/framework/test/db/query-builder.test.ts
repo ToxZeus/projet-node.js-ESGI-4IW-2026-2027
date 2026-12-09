@@ -50,12 +50,13 @@ describe('Query Builder — SELECT', () => {
       .aggregate('SUM', '*')
       .join('users', 'journeys.author_id', 'users.id')
       .join('steps', 'journeys.id', 'steps.journey_id', 'LEFT')
+      .join('comments', 'comments.journey_id', 'journeys.id', 'LEFT', 'comments.deleted_at')
       .groupBy('journeys.id', 'users.name')
       .toSql();
 
     expect(compiled).toEqual({
       text:
-        'SELECT journeys.id, users.name, COUNT(steps.id) AS steps_count, SUM(*) FROM journeys INNER JOIN users ON journeys.author_id = users.id LEFT JOIN steps ON journeys.id = steps.journey_id GROUP BY journeys.id, users.name',
+        'SELECT journeys.id, users.name, COUNT(steps.id) AS steps_count, SUM(*) FROM journeys INNER JOIN users ON journeys.author_id = users.id LEFT JOIN steps ON journeys.id = steps.journey_id LEFT JOIN comments ON comments.journey_id = journeys.id AND comments.deleted_at IS NULL GROUP BY journeys.id, users.name',
       values: [],
     });
   });

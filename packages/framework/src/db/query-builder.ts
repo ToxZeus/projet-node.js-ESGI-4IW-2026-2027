@@ -21,6 +21,7 @@ interface JoinClause {
   table: string;
   leftColumn: string;
   rightColumn: string;
+  whereNullColumn: string | null;
 }
 
 interface AggregateClause {
@@ -103,7 +104,13 @@ export interface SelectQuery<T> {
   select: (...columns: string[]) => SelectQuery<T>;
   selectAs: (column: string, alias: string) => SelectQuery<T>;
   aggregate: (fn: AggregateFunction, column: string, alias?: string) => SelectQuery<T>;
-  join: (table: string, leftColumn: string, rightColumn: string, type?: JoinType) => SelectQuery<T>;
+  join: (
+    table: string,
+    leftColumn: string,
+    rightColumn: string,
+    type?: JoinType,
+    whereNullColumn?: string,
+  ) => SelectQuery<T>;
   where: (column: string, operator: WhereOperator, value: unknown) => SelectQuery<T>;
   whereIn: (column: string, list: unknown[]) => SelectQuery<T>;
   whereNull: (column: string, not?: boolean) => SelectQuery<T>;
@@ -166,7 +173,7 @@ export const from = <T = Record<string, unknown>>(table: string): SelectQuery<T>
       aggregates.push({ fn, column: targetCol, alias: targetAlias });
       return builder;
     },
-    join: (joinTable, leftColumn, rightColumn, type = 'INNER') => {
+    join: (joinTable, leftColumn, rightColumn, type = 'INNER', whereNullColumn) => {
       if (!allowedJoinTypes.has(type)) {
         throw new Error(`Type de jointure invalide : ${type}`);
       }
@@ -175,6 +182,7 @@ export const from = <T = Record<string, unknown>>(table: string): SelectQuery<T>
         table: assertSimpleIdentifier(joinTable),
         leftColumn: assertIdentifier(leftColumn),
         rightColumn: assertIdentifier(rightColumn),
+        whereNullColumn: whereNullColumn !== undefined ? assertIdentifier(whereNullColumn) : null,
       });
       return builder;
     },
@@ -230,6 +238,9 @@ export const from = <T = Record<string, unknown>>(table: string): SelectQuery<T>
 
       for (const j of joins) {
         text += ` ${j.type} JOIN ${j.table} ON ${j.leftColumn} = ${j.rightColumn}`;
+        if (j.whereNullColumn !== null) {
+          text += ` AND ${j.whereNullColumn} IS NULL`;
+        }
       }
 
       text += buildWhereSql(wheres, values);
