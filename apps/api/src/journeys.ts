@@ -289,7 +289,7 @@ export const listJourneysV1: Controller = async (ctx) => {
       from<JourneyBaseRow>('journeys')
         .select('journeys.id', 'journeys.title', 'journeys.summary', 'journeys.created_at')
         .aggregate('COUNT', 'comments.id', 'comments_count')
-        .join('comments', 'comments.journey_id', 'journeys.id', 'LEFT'),
+        .join('comments', 'comments.journey_id', 'journeys.id', 'LEFT', 'comments.deleted_at'),
       filters,
     )
       .groupBy('journeys.id')
@@ -363,7 +363,7 @@ export const listJourneysV2: Controller = async (ctx) => {
         .select(...v2Columns)
         .aggregate('COUNT', 'comments.id', 'comments_count')
         .join('users', 'users.id', 'journeys.author_id', 'INNER')
-        .join('comments', 'comments.journey_id', 'journeys.id', 'LEFT'),
+        .join('comments', 'comments.journey_id', 'journeys.id', 'LEFT', 'comments.deleted_at'),
       filters,
     )
       .groupBy('journeys.id', 'users.id')
