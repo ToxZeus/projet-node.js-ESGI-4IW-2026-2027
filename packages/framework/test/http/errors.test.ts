@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { HttpError, toErrorBody } from '../../src/http/errors.ts';
+import { describeError, HttpError, toErrorBody } from '../../src/http/errors.ts';
 
 describe('HttpError', () => {
   it('garde le statut, le code et le message', () => {
@@ -54,5 +54,33 @@ describe('toErrorBody', () => {
         details: null,
       },
     });
+  });
+});
+
+describe('describeError', () => {
+  it('renvoie le message d’une erreur', () => {
+    expect(describeError(new Error('Port déjà utilisé'))).toBe('Port déjà utilisé');
+  });
+
+  it('renvoie le nom d’une erreur sans message', () => {
+    expect(describeError(new TypeError())).toBe('TypeError');
+  });
+
+  it('détaille chaque cause d’une AggregateError, y compris imbriquée', () => {
+    const error = new AggregateError(
+      [new Error('connect ECONNREFUSED ::1:5432'), new AggregateError([new Error('connect ECONNREFUSED 127.0.0.1:5432')])],
+      '',
+    );
+
+    expect(describeError(error)).toBe('connect ECONNREFUSED ::1:5432 ; connect ECONNREFUSED 127.0.0.1:5432');
+  });
+
+  it('garde le message d’une AggregateError sans cause', () => {
+    expect(describeError(new AggregateError([], 'Aucune adresse'))).toBe('Aucune adresse');
+  });
+
+  it('convertit en texte une valeur qui n’est pas une erreur', () => {
+    expect(describeError('échec')).toBe('échec');
+    expect(describeError(42)).toBe('42');
   });
 });

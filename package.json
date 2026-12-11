@@ -12,6 +12,7 @@
   },
   "scripts": {
     "dev": "tsx watch --env-file-if-exists=.env apps/api/src/main.ts",
+    "console": "tsx --env-file-if-exists=.env apps/api/src/console.ts",
     "build": "npm run build --workspace=@projet/api",
     "start": "npm run start --workspace=@projet/api",
     "typecheck": "tsc --noEmit",

@@ -45,3 +45,6 @@ export * from './auth/auth.ts';
 // Fichiers : téléversement en flux et service de fichiers
 export * from './files/upload.ts';
 export * from './files/serve.ts';
+
+// Interface de commande : pilotage du serveur avec node:readline
+export * from './cli/console.ts';

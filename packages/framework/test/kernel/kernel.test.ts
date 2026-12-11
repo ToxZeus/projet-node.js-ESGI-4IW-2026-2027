@@ -1,3 +1,4 @@
+import { createServer } from 'node:http';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { mockQuery, mockClose, mockCreatePool } = vi.hoisted(() => {
@@ -447,6 +448,131 @@ describe('createKernel', () => {
       const response = await fetch(`http://${second.host}:${second.port}/v1/metrics`);
 
       expect(await response.json()).toMatchObject({ requests: { total: 0, inFlight: 1, byStatus: {} } });
+    });
+  });
+
+  describe('suspend et resume', () => {
+    const startPing = async (): Promise<{ kernel: Kernel; base: string }> => {
+      const kernel = track(
+        createKernel({
+          config: makeConfig(),
+          routes: () => {
+            Route.get('/ping', () => json({ pong: true }));
+          },
+        }),
+      );
+      const address = await kernel.start({ port: 0 });
+      return { kernel, base: `http://${address.host}:${address.port}` };
+    };
+
+    it('répond 503 au format d’erreur unique pendant la suspension, puis reprend', async () => {
+      const { kernel, base } = await startPing();
+
+      kernel.suspend();
+      const suspended = await fetch(`${base}/v1/ping`);
+
+      expect(kernel.suspended).toBe(true);
+      expect(suspended.status).toBe(503);
+      expect(suspended.headers.get('retry-after')).toBe('30');
+      expect(await suspended.json()).toEqual({
+        error: { code: 'SERVICE_UNAVAILABLE', message: 'Serveur suspendu, réessayez plus tard', details: null },
+      });
+
+      kernel.resume();
+      const resumed = await fetch(`${base}/v1/ping`);
+
+      expect(kernel.suspended).toBe(false);
+      expect(resumed.status).toBe(200);
+      expect(kernel.booted).toBe(true);
+    });
+
+    it('refuse de suspendre un serveur qui n’est pas démarré', () => {
+      const kernel = track(createKernel({ config: makeConfig(), routes: () => {} }));
+
+      expect(() => kernel.suspend()).toThrow("Le serveur n'est pas démarré");
+      expect(kernel.suspended).toBe(false);
+    });
+
+    it('n’est plus suspendu après un arrêt puis un redémarrage', async () => {
+      const { kernel } = await startPing();
+      kernel.suspend();
+
+      await kernel.stop();
+      expect(kernel.suspended).toBe(false);
+
+      const address = await kernel.start({ port: 0 });
+      const response = await fetch(`http://${address.host}:${address.port}/v1/ping`);
+      expect(response.status).toBe(200);
+    });
+  });
+
+  describe('changeAddress', () => {
+    it('déplace l’écoute sur un autre port sans fermer la base', async () => {
+      const kernel = track(
+        createKernel({
+          config: makeConfig(),
+          routes: () => {
+            Route.get('/ping', () => json({ pong: true }));
+          },
+        }),
+      );
+      const first = await kernel.start({ port: 0 });
+      expect(kernel.address).toEqual(first);
+
+      const moved = await kernel.changeAddress({ port: 0 });
+
+      expect(moved.host).toBe(first.host);
+      expect(moved.port).not.toBe(first.port);
+      expect(kernel.address).toEqual(moved);
+      expect((await fetch(`http://${moved.host}:${moved.port}/v1/ping`)).status).toBe(200);
+      await expect(fetch(`http://${first.host}:${first.port}/v1/ping`)).rejects.toThrow();
+      expect(mockClose).not.toHaveBeenCalled();
+      expect(mockCreatePool).toHaveBeenCalledTimes(1);
+    });
+
+    it('change d’adresse en gardant le port', async () => {
+      const kernel = track(createKernel({ config: makeConfig(), routes: () => {} }));
+      const first = await kernel.start({ port: 0 });
+
+      const moved = await kernel.changeAddress({ host: 'localhost' });
+
+      expect(moved).toEqual({ host: 'localhost', port: first.port });
+    });
+
+    it('revient sur l’ancienne adresse si la nouvelle est indisponible', async () => {
+      const blocker = createServer();
+      await new Promise<void>((resolve) => {
+        blocker.listen(0, '127.0.0.1', resolve);
+      });
+      const busy = blocker.address();
+      if (busy === null || typeof busy === 'string') {
+        throw new Error('Adresse du serveur introuvable');
+      }
+
+      const kernel = track(
+        createKernel({
+          config: makeConfig(),
+          routes: () => {
+            Route.get('/ping', () => json({ pong: true }));
+          },
+        }),
+      );
+      const first = await kernel.start({ port: 0 });
+
+      try {
+        await expect(kernel.changeAddress({ port: busy.port })).rejects.toThrow('EADDRINUSE');
+        expect(kernel.address).toEqual(first);
+        expect((await fetch(`http://${first.host}:${first.port}/v1/ping`)).status).toBe(200);
+      } finally {
+        blocker.close();
+      }
+    });
+
+    it('refuse de changer l’adresse d’un serveur qui n’est pas démarré', async () => {
+      const kernel = track(createKernel({ config: makeConfig(), routes: () => {} }));
+
+      await expect(kernel.changeAddress({ port: 4000 })).rejects.toThrow("Le serveur n'est pas démarré");
+      expect(kernel.address).toBeNull();
     });
   });
 

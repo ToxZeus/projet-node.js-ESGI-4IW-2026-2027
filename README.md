@@ -15,6 +15,7 @@ Projet Node.js de 4IW (ESGI, 2026-2027) : un **framework HTTP écrit de zéro en
 - [Configuration](#configuration)
 - [L'API](#lapi)
 - [Le framework](#le-framework)
+- [Console de pilotage](#console-de-pilotage)
 - [Tests et couverture](#tests-et-couverture)
 - [Sécurité](#sécurité)
 - [Déploiement](#déploiement)
@@ -38,6 +39,7 @@ packages/framework/      Le framework (@projet/framework), seul code testé
   src/db/                  pool PostgreSQL, transactions, Query Builder
   src/auth/                hachage bcrypt, jetons JWT
   src/files/               téléversement multipart en streaming, service de fichiers
+  src/cli/                 console de pilotage du serveur (node:readline)
   test/                    tests vitest, couverture 100 % bloquante
 
 apps/api/                L'application « carnets de voyage » (@projet/api)
@@ -88,6 +90,7 @@ Pour repartir d'une base vide : `docker rm -f projet-db`, puis relancer la comma
 | Commande | Rôle |
 | --- | --- |
 | `npm run dev` | Lance l'API avec `tsx watch` (lit `.env`), redémarre à chaque modification |
+| `npm run console` | Ouvre la [console de pilotage](#console-de-pilotage) du serveur (lit `.env`) |
 | `npm run typecheck` | Vérifie les types avec `tsc --noEmit`, sur tout le monorepo |
 | `npm test` | Tests vitest avec couverture. **Échoue si une mesure descend sous 100 %** |
 | `npm run build` | Bundle de production avec rolldown : `apps/api/dist/main.js` |
@@ -256,10 +259,43 @@ kernel.stopOnSignals();    // SIGTERM / SIGINT : arrêt gracieux
 | **Base** | Pool `pg`, `transaction(callback)`. Query Builder : `from`, `insertInto`, `updateTable`, `deleteFrom`, jointures, agrégations, `groupBy`, tri limité à une liste de colonnes, pagination, `ON CONFLICT DO NOTHING`. **Les valeurs sont toujours passées en paramètres** (`$1`), et les identifiants vérifiés |
 | **Fichiers** | Multipart **en streaming**, avec contre-pression, taille maximale, types autorisés vérifiés par signature d'octets, nom généré (UUID). Service de fichiers en streaming, qui refuse les chemins forgés |
 | **Middlewares** | `authenticate`, `requireRole`, `cors`, `securityHeaders`, `createRateLimiter`, `compression` (gzip, deflate ou brotli selon `Accept-Encoding`, taille minimale, `Vary`), `logger`, `jsonBody`, `trustProxy` |
+| **Console** | `createConsole(kernel)` : pilotage du serveur avec `node:readline` (voir ci-dessous). `parseCommand` est une fonction pure, qui transforme une ligne en commande sans rien exécuter |
+
+## Console de pilotage
+
+`npm run console` ouvre une console qui pilote le serveur depuis le terminal (bonus « interface de commande », `node:readline`). Le serveur ne démarre qu'à la commande `start`.
+
+```text
+Console du serveur : tapez help pour la liste des commandes.
+api> start
+Serveur démarré sur http://127.0.0.1:3000
+api> suspend
+Serveur suspendu : les requêtes reçoivent 503 (tapez resume pour reprendre)
+api> resume
+Serveur repris
+api> port 3001
+Serveur déplacé sur http://127.0.0.1:3001
+api> exit
+Fermeture de la console
+Serveur arrêté
+```
+
+| Commande | Effet |
+| --- | --- |
+| `start` | Démarre le serveur : configuration validée, base ouverte, routes enregistrées, écoute |
+| `stop` | Arrêt gracieux : les requêtes en cours se terminent, puis la base est fermée. `start` relance tout |
+| `suspend` | Chaque requête reçoit un 503 `SERVICE_UNAVAILABLE` avec `Retry-After`. Le processus, la base et les connexions restent ouverts : la reprise est immédiate |
+| `resume` | Reprend après une suspension |
+| `port <numéro>`, `host <adresse>` | Change le port ou l'adresse d'écoute. Si le serveur tourne, l'écoute est déplacée sans fermer la base ; si la nouvelle adresse est indisponible, le serveur reste sur l'ancienne et l'erreur est affichée. Sinon, la valeur est retenue pour le prochain `start` |
+| `status` | État (démarré, suspendu, arrêté) et adresse |
+| `help` | Liste des commandes |
+| `exit`, `quit`, Ctrl+C, Ctrl+D | Arrête le serveur proprement, puis quitte |
+
+Les commandes s'exécutent l'une après l'autre, dans l'ordre de saisie. Une erreur (port déjà pris, base injoignable…) est affichée sans fermer la console. La console s'appuie sur des méthodes du kernel, utilisables aussi sans elle : `suspend()`, `resume()`, `changeAddress({ host, port })`, `address` et `suspended`.
 
 ## Tests et couverture
 
-Seul le framework est testé, comme le demande le sujet : 361 tests vitest, dans `packages/framework/test`, avec une **couverture de 100 %** des instructions, branches, fonctions et lignes.
+Seul le framework est testé, comme le demande le sujet : 413 tests vitest, dans `packages/framework/test`, avec une **couverture de 100 %** des instructions, branches, fonctions et lignes.
 
 - **Le seuil est bloquant** : `vitest.config.ts` fixe les quatre seuils à 100 %, et `npm test` échoue dès qu'une mesure passe en dessous. Tout le dossier `src` est mesuré, y compris un fichier qu'aucun test n'importe.
 - **La CI le prouve à chaque PR** : elle ajoute un fichier non couvert et vérifie que `npm test` échoue.
