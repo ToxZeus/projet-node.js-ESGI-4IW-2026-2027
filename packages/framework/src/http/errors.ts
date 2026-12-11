@@ -29,3 +29,15 @@ export const toErrorBody = (error: HttpError): ErrorBody => {
     },
   };
 };
+
+// Message lisible d'une erreur quelconque, pour un journal ou un terminal. Une AggregateError (par exemple
+// une base injoignable, pg essayant chaque adresse de l'hôte) a un message vide : on donne celui de chaque cause.
+export const describeError = (error: unknown): string => {
+  if (error instanceof AggregateError && error.errors.length > 0) {
+    return error.errors.map(describeError).join(' ; ');
+  }
+  if (error instanceof Error) {
+    return error.message !== '' ? error.message : error.name;
+  }
+  return String(error);
+};
