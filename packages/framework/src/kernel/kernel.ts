@@ -4,9 +4,9 @@ import type { Config } from '../config/config.ts';
 import { validateConfig } from '../config/validate-config.ts';
 import type { DatabasePool } from '../db/pool.ts';
 import { createPool } from '../db/pool.ts';
-import { HttpError } from '../http/errors.ts';
+import { HttpError, toErrorBody } from '../http/errors.ts';
 import type { HttpResponse } from '../http/response.ts';
-import { json } from '../http/response.ts';
+import { json, sendResponse } from '../http/response.ts';
 import { createMetrics } from './metrics.ts';
 import { handleRequest } from '../routing/pipeline.ts';
 import type { Middleware } from '../routing/router.ts';
@@ -36,14 +36,27 @@ export interface Kernel {
   readonly db: DatabasePool;
   readonly booted: boolean;
   readonly running: boolean;
+  readonly suspended: boolean;
+  readonly address: ListenAddress | null;
   boot: () => Promise<void>;
   start: (options?: ListenOptions) => Promise<ListenAddress>;
   stop: () => Promise<void>;
+  suspend: () => void;
+  resume: () => void;
+  changeAddress: (options: ListenOptions) => Promise<ListenAddress>;
   onStop: (hook: StopHook) => void;
   stopOnSignals: (signals?: NodeJS.Signals[]) => () => void;
 }
 
 const DEFAULT_SHUTDOWN_TIMEOUT_MS = 10_000;
+
+// Pendant une suspension, le client est invité à réessayer après ce délai (en secondes).
+const SUSPENDED_RETRY_AFTER_SECONDS = 30;
+
+interface Listening {
+  server: Server;
+  address: ListenAddress;
+}
 
 const listen = (server: Server, host: string, port: number): Promise<ListenAddress> => {
   return new Promise((resolve, reject) => {
@@ -89,7 +102,8 @@ export const createKernel = (options: KernelOptions): Kernel => {
   const hooks: StopHook[] = [];
 
   let db: DatabasePool | null = null;
-  let server: Server | null = null;
+  let listening: Listening | null = null;
+  let suspended = false;
   const active = new Set<ServerResponse>();
   const metrics = createMetrics();
 
@@ -133,41 +147,101 @@ export const createKernel = (options: KernelOptions): Kernel => {
     db = pool;
   };
 
+  // Serveur suspendu : chaque requête reçoit un 503 au format d'erreur unique, sans passer par les routes.
+  // Le processus, la base et les connexions restent ouverts : la reprise est immédiate.
+  const rejectSuspended = (response: ServerResponse): void => {
+    sendResponse(response, {
+      status: 503,
+      format: 'json',
+      headers: { 'Retry-After': String(SUSPENDED_RETRY_AFTER_SECONDS) },
+      body: toErrorBody(new HttpError(503, 'SERVICE_UNAVAILABLE', 'Serveur suspendu, réessayez plus tard')),
+    });
+  };
+
+  const createHttpServer = (): Server => {
+    return createServer((request, response) => {
+      metrics.track(response);
+      active.add(response);
+      response.once('close', () => {
+        active.delete(response);
+      });
+      if (suspended) {
+        rejectSuspended(response);
+        return;
+      }
+      void handleRequest(request, response, middlewares, production);
+    });
+  };
+
+  const listenOn = async (host: string, port: number): Promise<ListenAddress> => {
+    const created = createHttpServer();
+    const address = await listen(created, host, port);
+    listening = { server: created, address };
+    return address;
+  };
+
+  // Ferme le serveur HTTP sans toucher à la base : les requêtes en cours se terminent.
+  const closeServer = async (): Promise<void> => {
+    if (listening === null) {
+      return;
+    }
+    const current = listening.server;
+    listening = null;
+    // Les réponses encore en cours ferment leur connexion au lieu de la garder ouverte (keep-alive),
+    // sinon l'arrêt attendrait que chaque client ferme la sienne.
+    for (const response of active) {
+      if (!response.headersSent) {
+        response.setHeader('Connection', 'close');
+      }
+    }
+    await close(current, shutdownTimeoutMs);
+  };
+
+  const requireListening = (): Listening => {
+    if (listening === null) {
+      throw new Error("Le serveur n'est pas démarré");
+    }
+    return listening;
+  };
+
   const start = async (listenOptions: ListenOptions = {}): Promise<ListenAddress> => {
-    if (server !== null) {
+    if (listening !== null) {
       throw new Error('Le serveur est déjà démarré');
     }
 
     await boot();
 
     metrics.reset();
-    const created = createServer((request, response) => {
-      metrics.track(response);
-      active.add(response);
-      response.once('close', () => {
-        active.delete(response);
-      });
-      void handleRequest(request, response, middlewares, production);
-    });
+    suspended = false;
+    return listenOn(listenOptions.host ?? config.host, listenOptions.port ?? config.port);
+  };
 
-    const address = await listen(created, listenOptions.host ?? config.host, listenOptions.port ?? config.port);
-    server = created;
-    return address;
+  // Déplace l'écoute sur une autre adresse ou un autre port, sans fermer la base ni réenregistrer les routes.
+  // Si la nouvelle adresse est indisponible (port déjà pris...), le serveur revient sur l'ancienne et l'erreur
+  // est propagée : il n'est jamais laissé arrêté par un changement raté.
+  const changeAddress = async (listenOptions: ListenOptions): Promise<ListenAddress> => {
+    const previous = requireListening().address;
+    await closeServer();
+    try {
+      return await listenOn(listenOptions.host ?? previous.host, listenOptions.port ?? previous.port);
+    } catch (error) {
+      await listenOn(previous.host, previous.port);
+      throw error;
+    }
+  };
+
+  const suspend = (): void => {
+    requireListening();
+    suspended = true;
+  };
+
+  const resume = (): void => {
+    suspended = false;
   };
 
   const stop = async (): Promise<void> => {
-    if (server !== null) {
-      const current = server;
-      server = null;
-      // Les réponses encore en cours ferment leur connexion au lieu de la garder ouverte (keep-alive),
-      // sinon l'arrêt attendrait que chaque client ferme la sienne.
-      for (const response of active) {
-        if (!response.headersSent) {
-          response.setHeader('Connection', 'close');
-        }
-      }
-      await close(current, shutdownTimeoutMs);
-    }
+    await closeServer();
+    suspended = false;
 
     // La base est fermée même si un hook échoue, pour ne jamais laisser de connexion ouverte.
     try {
@@ -221,11 +295,20 @@ export const createKernel = (options: KernelOptions): Kernel => {
       return db !== null;
     },
     get running(): boolean {
-      return server !== null;
+      return listening !== null;
+    },
+    get suspended(): boolean {
+      return suspended;
+    },
+    get address(): ListenAddress | null {
+      return listening === null ? null : listening.address;
     },
     boot,
     start,
     stop,
+    suspend,
+    resume,
+    changeAddress,
     onStop: (hook) => {
       hooks.push(hook);
     },
