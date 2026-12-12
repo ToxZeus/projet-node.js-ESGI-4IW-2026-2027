@@ -40,6 +40,7 @@ describe('API publique du framework', () => {
       'Route',
       'json',
       'stream',
+      'events',
       'HttpError',
       'validate',
       'object',

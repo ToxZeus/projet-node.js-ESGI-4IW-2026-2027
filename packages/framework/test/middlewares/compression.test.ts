@@ -183,6 +183,16 @@ describe('compression', () => {
     expect(gunzipSync(result.body).toString()).toBe(BIG_TEXT);
   });
 
+  it('ne compresse pas un flux d’événements, pour que chaque événement parte aussitôt', async () => {
+    Route.get('/evenements', () => stream(Readable.from([BIG_TEXT]), 'text/event-stream'));
+    await withCompression();
+
+    const result = await get('/v1/evenements', 'gzip');
+
+    expect(result.headers['content-encoding']).toBeUndefined();
+    expect(result.body.toString()).toBe(BIG_TEXT);
+  });
+
   it('compresse un flux de taille inconnue', async () => {
     Route.get('/flux', () => stream(Readable.from(['petit']), 'text/plain'));
     await withCompression();

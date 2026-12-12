@@ -5,6 +5,7 @@ import { validateConfig } from '../config/validate-config.ts';
 import type { DatabasePool } from '../db/pool.ts';
 import { createPool } from '../db/pool.ts';
 import { HttpError, toErrorBody } from '../http/errors.ts';
+import { closeEventStreams } from '../http/events.ts';
 import type { HttpResponse } from '../http/response.ts';
 import { json, sendResponse } from '../http/response.ts';
 import { createMetrics } from './metrics.ts';
@@ -187,6 +188,7 @@ export const createKernel = (options: KernelOptions): Kernel => {
     }
     const current = listening.server;
     listening = null;
+    closeEventStreams();
     // Les réponses encore en cours ferment leur connexion au lieu de la garder ouverte (keep-alive),
     // sinon l'arrêt attendrait que chaque client ferme la sienne.
     for (const response of active) {
