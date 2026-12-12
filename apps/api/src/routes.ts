@@ -1,4 +1,5 @@
 import { Route } from '@projet/framework';
+import { journeyActivity } from './activity.ts';
 import { listUsers, updateUserRole } from './admin.ts';
 import { createComment, deleteComment, listComments } from './comments.ts';
 import {
@@ -49,6 +50,7 @@ export const routes = (): void => {
       Route.get('/journeys', listJourneysV1).name('journeys.index');
       Route.get('/journeys/{id}', showJourneyV1).name('journeys.show');
       Route.get('/journeys/{id}/comments', listComments).name('comments.index');
+      Route.get('/journeys/{id}/activity', journeyActivity).name('journeys.activity');
     });
 
     authenticatedRoutes(() => {

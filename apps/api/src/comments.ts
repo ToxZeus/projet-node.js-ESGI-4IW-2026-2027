@@ -14,6 +14,7 @@ import {
   validate,
 } from '@projet/framework';
 import { canReadJourney, currentUserId, parseId, resolveOptionalUser } from './access.ts';
+import { publishActivity } from './activity.ts';
 import type { Visibility } from './config.ts';
 import { pagination } from './config.ts';
 import { kernel } from './kernel.ts';
@@ -183,6 +184,7 @@ export const createComment: Controller = async (ctx) => {
     }),
     201,
   );
+  publishActivity(journeyId, { event: 'comment.created', data: response.body });
   response.headers.Location = Route.url('v1.comments.index', { id: String(journeyId) });
   return response;
 };
