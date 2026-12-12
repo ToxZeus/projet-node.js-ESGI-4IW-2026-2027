@@ -18,6 +18,7 @@ vi.mock('../../src/db/pool.ts', () => {
 
 import type { Config } from '../../src/config/config.ts';
 import { loadConfig } from '../../src/config/config.ts';
+import { events } from '../../src/http/events.ts';
 import { json } from '../../src/http/response.ts';
 import type { Kernel } from '../../src/kernel/kernel.ts';
 import { createKernel } from '../../src/kernel/kernel.ts';
@@ -358,6 +359,27 @@ describe('createKernel', () => {
       await expect(response.text()).rejects.toThrow();
       expect(kernel.running).toBe(false);
       release();
+    });
+
+    it('ferme les flux d’événements ouverts sans attendre le délai d’arrêt', async () => {
+      const kernel = track(
+        createKernel({
+          config: makeConfig(),
+          shutdownTimeoutMs: 5000,
+          routes: () => {
+            Route.get('/activite', () => events(() => () => {}));
+          },
+        }),
+      );
+      const address = await kernel.start({ port: 0 });
+
+      const response = await fetch(`http://${address.host}:${address.port}/v1/activite`);
+      const startedAt = Date.now();
+      await kernel.stop();
+
+      expect(Date.now() - startedAt).toBeLessThan(1000);
+      expect(await response.text()).toBe(': ok\n\n');
+      expect(kernel.running).toBe(false);
     });
 
     it('peut redémarrer après un arrêt', async () => {

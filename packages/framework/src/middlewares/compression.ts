@@ -28,7 +28,7 @@ const DEFAULT_THRESHOLD = 1024;
 const DEFAULT_ENCODINGS: Encoding[] = ['br', 'gzip', 'deflate'];
 
 // Formats textuels uniquement : les images (JPEG, PNG, WebP...) sont déjà compressées.
-const COMPRESSIBLE = /^(text\/|application\/(json|xml|javascript)|application\/[\w.-]+\+(json|xml)|image\/svg\+xml)/i;
+const COMPRESSIBLE = /^(text\/(?!event-stream)|application\/(json|xml|javascript)|application\/[\w.-]+\+(json|xml)|image\/svg\+xml)/i;
 
 interface Settings {
   encoding: Encoding | null;

@@ -16,6 +16,7 @@ Projet Node.js de 4IW (ESGI, 2026-2027) : un **framework HTTP écrit de zéro en
 - [L'API](#lapi)
 - [Le framework](#le-framework)
 - [Console de pilotage](#console-de-pilotage)
+- [Flux d'activité en direct](#flux-dactivité-en-direct)
 - [Tests et couverture](#tests-et-couverture)
 - [Sécurité](#sécurité)
 - [Déploiement](#déploiement)
@@ -187,6 +188,7 @@ Toutes les erreurs, y compris celles du routeur (404, 405) et des middlewares (4
 | PUT | `/v1/journeys/{id}` | propriétaire | Remplacement complet. Un champ absent reprend sa valeur par défaut : sans `visibility`, le carnet redevient privé |
 | PATCH | `/v1/journeys/{id}` | propriétaire | Modification partielle, nouvelle couverture possible |
 | DELETE | `/v1/journeys/{id}` | propriétaire | Suppression, avec ses étapes, commentaires et images |
+| GET | `/v1/journeys/{id}/activity` | lecteur | Flux d'activité en direct (Server-Sent Events) : nouvelle étape, nouveau commentaire |
 
 Filtres de la liste : `authorId`, `visibility`, `search` (titre et résumé), `sort` (`createdAt`, `stepsCount`, `commentsCount`), `order` (`asc`, `desc`), `limit`, `offset`. Exemple : `/v2/journeys?search=japon&sort=stepsCount&order=desc&limit=10`.
 
@@ -254,7 +256,7 @@ kernel.stopOnSignals();    // SIGTERM / SIGINT : arrêt gracieux
 | **Routage** | Motifs `{param}`, extension fixe (`{id}.json`), fin de chemin (`{path*}`). Routeur en arbre, où les **routes statiques passent avant les dynamiques**. 404, 405 avec `Allow` |
 | **Registre** | `Route.get/post/put/patch/delete`, noms uniques, groupes imbriqués (préfixe, version, nom, middlewares), `Route.url(nom, params, query)`, `Route.clear()` |
 | **Pipeline** | Middlewares **en oignon**, dans l'ordre global, puis groupe, puis route. Court-circuit possible, une seule réponse envoyée, erreurs asynchrones capturées |
-| **Réponses** | JSON par défaut, puis `text`, `html`, `xml`, `stream`. Les formats sont ouverts : `registerFormat(nom, { contentType, serialize })` en ajoute un sans modifier le framework |
+| **Réponses** | JSON par défaut, puis `text`, `html`, `xml`, `stream` et `events` (Server-Sent Events). Les formats sont ouverts : `registerFormat(nom, { contentType, serialize })` en ajoute un sans modifier le framework |
 | **Validation** | `string`, `integer`, `number`, `boolean`, `enumOf`, `array`, `object`, `optional`, `defaultValue`. Le type de sortie est inféré, et `validate` lève un 422 détaillé champ par champ |
 | **Base** | Pool `pg`, `transaction(callback)`. Query Builder : `from`, `insertInto`, `updateTable`, `deleteFrom`, jointures, agrégations, `groupBy`, tri limité à une liste de colonnes, pagination, `ON CONFLICT DO NOTHING`. **Les valeurs sont toujours passées en paramètres** (`$1`), et les identifiants vérifiés |
 | **Fichiers** | Multipart **en streaming**, avec contre-pression, taille maximale, types autorisés vérifiés par signature d'octets, nom généré (UUID). Service de fichiers en streaming, qui refuse les chemins forgés |
@@ -293,9 +295,40 @@ Serveur arrêté
 
 Les commandes s'exécutent l'une après l'autre, dans l'ordre de saisie. Une erreur (port déjà pris, base injoignable…) est affichée sans fermer la console. La console s'appuie sur des méthodes du kernel, utilisables aussi sans elle : `suspend()`, `resume()`, `changeAddress({ host, port })`, `address` et `suspended`.
 
+## Flux d'activité en direct
+
+Bonus « Server-Sent Events ». `GET /v1/journeys/{id}/activity` garde la réponse ouverte et envoie un événement à chaque nouvelle étape ou nouveau commentaire du carnet, à tous ceux qui peuvent le lire.
+
+```bash
+curl -N $API/v1/journeys/1/activity                                     # carnet public
+curl -N -H "Authorization: Bearer $TOKEN" $API/v1/journeys/1/activity   # carnet privé
+```
+
+```text
+: ok
+
+event: step.created
+data: {"id":5,"title":"Reykjavik",…}
+
+event: comment.created
+data: {"id":9,"content":"Superbe !",…}
+```
+
+Un contrôleur choisit ce format en renvoyant `events(...)` au lieu de `json(...)`. Il n'écrit aucun en-tête : le framework pose `Content-Type: text/event-stream` et `Cache-Control: no-cache`, et met chaque message au format `event:` / `data:`.
+
+```ts
+Route.get('/horloge', () => events((channel) => {
+  const timer = setInterval(() => channel.send({ event: 'tick', data: Date.now() }), 1000);
+  return () => clearInterval(timer);
+}));
+```
+
+- **Droits** : les mêmes que pour lire le carnet. Le jeton passe dans l'en-tête `Authorization`, jamais dans l'URL, qui finit dans les logs.
+- Un commentaire `: ping` part toutes les 15 s, pour que les proxys ne coupent pas le flux. Les flux ne sont pas compressés, et le kernel les ferme à l'arrêt.
+
 ## Tests et couverture
 
-Seul le framework est testé, comme le demande le sujet : 413 tests vitest, dans `packages/framework/test`, avec une **couverture de 100 %** des instructions, branches, fonctions et lignes.
+Seul le framework est testé, comme le demande le sujet : 420 tests vitest, dans `packages/framework/test`, avec une **couverture de 100 %** des instructions, branches, fonctions et lignes.
 
 - **Le seuil est bloquant** : `vitest.config.ts` fixe les quatre seuils à 100 %, et `npm test` échoue dès qu'une mesure passe en dessous. Tout le dossier `src` est mesuré, y compris un fichier qu'aucun test n'importe.
 - **La CI le prouve à chaque PR** : elle ajoute un fichier non couvert et vérifie que `npm test` échoue.

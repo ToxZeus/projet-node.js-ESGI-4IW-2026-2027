@@ -2,6 +2,7 @@ import { join } from 'node:path';
 import type { Controller, DatabaseClient } from '@projet/framework';
 import { defaultValue, from, HttpError, insertInto, integer, json, object, optional, string, updateTable, upload, validate } from '@projet/framework';
 import { currentUserId, parseId } from './access.ts';
+import { publishActivity } from './activity.ts';
 import { config, uploadFolders } from './config.ts';
 import { acceptForm, formatDate, formInteger, isoDate, pickFile } from './form.ts';
 import { lockOwnedJourney, parseJourneyId } from './journeys.ts';
@@ -110,6 +111,7 @@ export const addStep: Controller = async (ctx) => {
     return created;
   });
 
+  publishActivity(journeyId, { event: 'step.created', data: toStep(step) });
   return json(toStep(step), 201);
 };
 
