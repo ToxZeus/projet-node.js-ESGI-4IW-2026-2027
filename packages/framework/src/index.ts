@@ -21,6 +21,7 @@ export * from './http/body.ts';
 export * from './http/headers.ts';
 export * from './http/response.ts';
 export * from './http/events.ts';
+export * from './http/websocket.ts';
 export * from './http/errors.ts';
 export * from './http/error-handler.ts';
 

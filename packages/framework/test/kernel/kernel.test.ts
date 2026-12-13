@@ -24,6 +24,7 @@ import type { Kernel } from '../../src/kernel/kernel.ts';
 import { createKernel } from '../../src/kernel/kernel.ts';
 import type { Middleware } from '../../src/routing/router.ts';
 import { Route } from '../../src/routing/routes.ts';
+import { websocket } from '../../src/http/websocket.ts';
 
 const makeConfig = (overrides: Partial<Config> = {}): Config => {
   return {
@@ -671,6 +672,68 @@ describe('createKernel', () => {
       remove();
 
       expect(process.listenerCount('SIGTERM')).toBe(before);
+    });
+  });
+
+  describe('WebSocket', () => {
+    const upgrade = async (
+      host: string,
+      port: number,
+      path: string,
+    ): Promise<{ status: number; closePromise?: Promise<number> }> => {
+      const { get } = await import('node:http');
+      return new Promise((resolve, reject) => {
+        const req = get(`http://${host}:${port}${path}`, {
+          headers: {
+            Connection: 'Upgrade',
+            Upgrade: 'websocket',
+            'Sec-WebSocket-Key': 'dGhlIHNhbXBsZSBub25jZQ==',
+            'Sec-WebSocket-Version': '13',
+          },
+        });
+        req.once('error', reject);
+        req.once('upgrade', (_res, socket) => {
+          const closePromise = new Promise<number>((resClose) => {
+            socket.on('data', (chunk: Buffer) => {
+              if ((chunk[0] & 0x0f) === 0x8) {
+                resClose(chunk.readUInt16BE(2));
+                socket.end();
+              }
+            });
+          });
+          resolve({ status: 101, closePromise });
+        });
+        req.once('response', (res) => {
+          res.resume();
+          res.on('end', () => resolve({ status: res.statusCode ?? 0 }));
+        });
+      });
+    };
+
+    it('accepte les WebSockets après changeAddress, refuse pendant suspend, et ferme avec 1001 à stop', async () => {
+      const kernel = track(
+        createKernel({
+          config: makeConfig(),
+          routes: () => {
+            Route.ws('/live', () => websocket(() => {}));
+          },
+        }),
+      );
+
+      const first = await kernel.start({ port: 0 });
+      const second = await kernel.changeAddress({ port: 0 });
+      expect(second.port).not.toBe(first.port);
+
+      kernel.suspend();
+      const suspendedRes = await upgrade(second.host, second.port, '/v1/live');
+      expect(suspendedRes.status).toBe(503);
+
+      kernel.resume();
+      const connected = await upgrade(second.host, second.port, '/v1/live');
+      expect(connected.status).toBe(101);
+
+      await kernel.stop();
+      expect(await connected.closePromise).toBe(1001);
     });
   });
 });

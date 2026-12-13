@@ -3,8 +3,9 @@ import { ServerResponse } from 'node:http';
 import { bareRequest } from '../helpers/fake-request.ts';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { HttpError } from '../../src/http/errors.ts';
-import { handleRequest } from '../../src/routing/pipeline.ts';
+import { handleRequest, handleUpgrade } from '../../src/routing/pipeline.ts';
 import { json, sendResponse } from '../../src/http/response.ts';
+import { closeWebSockets, websocket } from '../../src/http/websocket.ts';
 import type { Middleware } from '../../src/routing/router.ts';
 import { Route } from '../../src/routing/routes.ts';
 
@@ -240,5 +241,99 @@ describe('handleRequest sans URL ni méthode', () => {
 
     expect(response.statusCode).toBe(404);
     expect(response.writableEnded).toBe(true);
+  });
+});
+
+describe('handleUpgrade', () => {
+  afterEach(() => {
+    Route.clear();
+  });
+
+  const upgradeServer = async (
+    middlewares: Middleware[],
+    path: string,
+    headers: Record<string, string> = {
+      Connection: 'Upgrade',
+      Upgrade: 'websocket',
+      'Sec-WebSocket-Key': 'dGhlIHNhbXBsZSBub25jZQ==',
+      'Sec-WebSocket-Version': '13',
+    },
+  ): Promise<{ status: number; body: string }> => {
+    const server = createServer();
+    server.on('upgrade', (request, socket, head) => {
+      void handleUpgrade(request, socket, head, middlewares, false);
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+
+    try {
+      const port = (server.address() as { port: number }).port;
+      const { get } = await import('node:http');
+      return await new Promise((resolve, reject) => {
+        const req = get(`http://127.0.0.1:${port}${path}`, { headers });
+        req.once('error', reject);
+        req.once('upgrade', (res, socket) => {
+          socket.destroy();
+          resolve({ status: res.statusCode ?? 101, body: '' });
+        });
+        req.once('response', (res) => {
+          let body = '';
+          res.on('data', (c: Buffer) => (body += c.toString('utf8')));
+          res.on('end', () => resolve({ status: res.statusCode ?? 0, body }));
+        });
+      });
+    } finally {
+      closeWebSockets();
+      server.closeAllConnections();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  };
+
+  it('renvoie 404 si aucune route WebSocket ne correspond', async () => {
+    const res = await upgradeServer([], '/v1/inconnue');
+    expect(res.status).toBe(404);
+    expect(JSON.parse(res.body)).toEqual({ error: { code: 'NOT_FOUND', message: 'Route introuvable', details: null } });
+  });
+
+  it('exécute les middlewares globaux et de route avant la poignée de main', async () => {
+    const trace: string[] = [];
+    const globalMw: Middleware = async (_ctx, next) => {
+      trace.push('global');
+      await next();
+    };
+    const routeMw: Middleware = async (_ctx, next) => {
+      trace.push('route');
+      await next();
+    };
+    Route.ws('/live', () => websocket(() => {})).middleware(routeMw);
+
+    const res = await upgradeServer([globalMw], '/v1/live');
+    expect(res.status).toBe(101);
+    expect(trace).toEqual(['global', 'route']);
+  });
+
+  it('envoie une réponse HTTP normale si le contrôleur ws ne renvoie pas websocket()', async () => {
+    Route.ws('/live', () => json({ rejected: true }, 403));
+
+    const res = await upgradeServer([], '/v1/live');
+    expect(res.status).toBe(403);
+    expect(JSON.parse(res.body)).toEqual({ rejected: true });
+  });
+
+  it('rejette une mise à niveau sans en-têtes WebSocket valides', async () => {
+    Route.ws('/live', () => websocket(() => {}));
+
+    const res = await upgradeServer([], '/v1/live', { Connection: 'Upgrade', Upgrade: 'websocket' });
+    expect(res.status).toBe(400);
+  });
+
+  it('traite une mise à niveau sans URL comme la racine', async () => {
+    const { PassThrough } = await import('node:stream');
+    const request = bareRequest();
+    const socket = new PassThrough();
+    socket.resume();
+    await handleUpgrade(request, socket, Buffer.alloc(0), [], true);
+    await vi.waitFor(() => {
+      expect(socket.writableEnded).toBe(true);
+    });
   });
 });

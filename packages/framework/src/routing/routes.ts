@@ -95,6 +95,9 @@ export const Route = {
   delete: (path: string, controller: Controller): PendingRoute => {
     return register('DELETE', path, controller);
   },
+  ws: (path: string, controller: Controller): PendingRoute => {
+    return register('WS', path, controller);
+  },
   group: (options: GroupOptions, callback: () => void): void => {
     groups.push({
       prefix: options.prefix ?? '',
