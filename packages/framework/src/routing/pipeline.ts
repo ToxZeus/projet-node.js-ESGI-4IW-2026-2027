@@ -9,7 +9,7 @@ import { HttpError, toErrorBody } from '../http/errors.ts';
 import type { HttpResponse } from '../http/response.ts';
 import { json, sendResponse } from '../http/response.ts';
 import type { WebSocketUpgradePayload } from '../http/websocket.ts';
-import { acceptWebSocket, isWebSocketResponse, validateUpgradeRequest } from '../http/websocket.ts';
+import { acceptWebSocket, endSocket, isWebSocketResponse, validateUpgradeRequest } from '../http/websocket.ts';
 import type { Controller, Middleware, RouteMatch } from './router.ts';
 import { Route } from './routes.ts';
 
@@ -77,12 +77,12 @@ export const handleUpgrade = async (
   production: boolean,
 ): Promise<void> => {
   const response = new ServerResponse(request);
-  const endSocket = (): void => {
-    socket.end();
+  const finish = (): void => {
+    endSocket(socket);
   };
   response.assignSocket(socket as Socket);
   response.setHeader('Connection', 'close');
-  response.once('finish', endSocket);
+  response.once('finish', finish);
 
   try {
     const url = new URL(request.url ?? '/', 'http://localhost');
@@ -100,7 +100,7 @@ export const handleUpgrade = async (
         const result = await match.route!.controller(ctx);
         if (isWebSocketResponse(result)) {
           validateUpgradeRequest(request);
-          response.off('finish', endSocket);
+          response.off('finish', finish);
           response.detachSocket(socket as Socket);
           response.statusCode = 101;
           const client = acceptWebSocket(request, socket, head, ctx, result.body as WebSocketUpgradePayload);

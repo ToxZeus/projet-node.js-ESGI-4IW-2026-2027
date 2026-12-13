@@ -335,10 +335,11 @@ Bonus « WebSocket » (4.2 du sujet), implémenté sans dépendance externe (`no
 - **Authentification** : en-tête `Authorization: Bearer <token>` ou premier message `{ "type": "auth", "token": "<jwt>" }` après connexion (timeout court sur les carnets privés, jamais de jeton dans l'URL).
 - **Droits** : mêmes règles de lecture que l'API (`canReadJourney`). Un visiteur anonyme peut suivre un carnet public en lecture seule ; l'envoi de messages `chat` exige un utilisateur authentifié.
 - **Cycle de vie** : la mise à niveau passe par les middlewares globaux (`trustProxy`, `logger`, `rateLimiter`, `cors`), est refusée en `503` pendant `suspend()`, reste active après `changeAddress()`, et envoie une trame `close` (`1001`) à chaque client lors de `stop()`.
+- **Limites** : un message de plus de 1 Mio (`maxPayloadBytes`), morceaux d'un message fragmenté compris, ferme la connexion avec le code `1009`. Un client qui ne referme pas sa connexion après la trame `close`, ou après le refus d'une mise à niveau, est coupé au bout de 2 s (`closeTimeoutMs`) : l'arrêt du serveur ne l'attend pas indéfiniment.
 
 ## Tests et couverture
 
-Seul le framework est testé, comme le demande le sujet : 435 tests vitest, dans `packages/framework/test`, avec une **couverture de 100 %** des instructions, branches, fonctions et lignes.
+Seul le framework est testé, comme le demande le sujet : 438 tests vitest, dans `packages/framework/test`, avec une **couverture de 100 %** des instructions, branches, fonctions et lignes.
 
 - **Le seuil est bloquant** : `vitest.config.ts` fixe les quatre seuils à 100 %, et `npm test` échoue dès qu'une mesure passe en dessous. Tout le dossier `src` est mesuré, y compris un fichier qu'aucun test n'importe.
 - **La CI le prouve à chaque PR** : elle ajoute un fichier non couvert et vérifie que `npm test` échoue.

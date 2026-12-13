@@ -7,6 +7,7 @@ import type { HttpResponse } from './response.ts';
 
 const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
 const DEFAULT_MAX_PAYLOAD_BYTES = 1024 * 1024; // 1 Mio
+const DEFAULT_CLOSE_TIMEOUT_MS = 2000;
 
 const OPCODE_CONTINUATION = 0x0;
 const OPCODE_TEXT = 0x1;
@@ -28,7 +29,10 @@ export interface WebSocketClient {
 export type WebSocketSetup = (client: WebSocketClient, ctx: Context) => void;
 
 export interface WebSocketOptions {
+  // Taille maximale d'un message, morceaux d'un message fragmenté compris.
   maxPayloadBytes?: number;
+  // Délai laissé au client pour refermer la connexion après une trame close, avant de la couper.
+  closeTimeoutMs?: number;
 }
 
 export interface WebSocketUpgradePayload {
@@ -47,6 +51,20 @@ export interface WebSocketRooms<TMeta = unknown> {
 
 const openSockets = new Set<WebSocketClient>();
 let nextClientId = 1;
+
+// Termine une connexion mise à niveau (WebSocket, ou mise à niveau refusée). Le serveur HTTP ne suit plus
+// ces connexions : si le client ne referme jamais la sienne (réseau coupé, client planté ou malveillant),
+// elle est coupée après le délai, sinon l'arrêt du serveur l'attendrait sans fin.
+export const endSocket = (socket: Duplex, timeoutMs: number = DEFAULT_CLOSE_TIMEOUT_MS): void => {
+  socket.end();
+  const timer = setTimeout(() => {
+    socket.destroy();
+  }, timeoutMs);
+  timer.unref();
+  socket.once('close', () => {
+    clearTimeout(timer);
+  });
+};
 
 export const websocket = (setup: WebSocketSetup, options: WebSocketOptions = {}): HttpResponse => {
   return {
@@ -196,6 +214,7 @@ export const acceptWebSocket = (
   const key = validateUpgradeRequest(request);
   const accept = computeAcceptKey(key);
   const maxPayloadBytes = payload.options.maxPayloadBytes ?? DEFAULT_MAX_PAYLOAD_BYTES;
+  const closeTimeoutMs = payload.options.closeTimeoutMs ?? DEFAULT_CLOSE_TIMEOUT_MS;
 
   socket.write(
     [
@@ -214,6 +233,7 @@ export const acceptWebSocket = (
   let buffer: Buffer = head.length > 0 ? Buffer.from(head) : Buffer.alloc(0);
   let fragments: Buffer[] = [];
   let fragmentedOpcode: number | null = null;
+  let fragmentedBytes = 0;
 
   const messageListeners = new Set<(data: string) => void>();
   const closeListeners = new Set<(code: number, reason: string) => void>();
@@ -242,7 +262,7 @@ export const acceptWebSocket = (
     closeCode = code;
     closeReason = reason;
     writeRaw(encodeCloseFrame(code, reason));
-    socket.end();
+    endSocket(socket, closeTimeoutMs);
     emitClose();
   };
 
@@ -284,6 +304,13 @@ export const acceptWebSocket = (
         close(1002, 'Trame de continuation inattendue');
         return;
       }
+      // La limite porte sur le message entier : sans ce total, un message envoyé en morceaux
+      // (chacun sous la limite) s'accumulerait sans fin en mémoire.
+      fragmentedBytes += frame.payload.length;
+      if (fragmentedBytes > maxPayloadBytes) {
+        close(1009, 'Message trop volumineux');
+        return;
+      }
       fragments.push(frame.payload);
       if (frame.fin) {
         const full = Buffer.concat(fragments);
@@ -303,6 +330,7 @@ export const acceptWebSocket = (
     if (!frame.fin) {
       fragmentedOpcode = frame.opcode;
       fragments = [frame.payload];
+      fragmentedBytes = frame.payload.length;
       return;
     }
 

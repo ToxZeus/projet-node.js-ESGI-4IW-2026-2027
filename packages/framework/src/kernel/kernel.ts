@@ -7,7 +7,7 @@ import type { DatabasePool } from '../db/pool.ts';
 import { createPool } from '../db/pool.ts';
 import { HttpError, toErrorBody } from '../http/errors.ts';
 import { closeEventStreams } from '../http/events.ts';
-import { closeWebSockets } from '../http/websocket.ts';
+import { closeWebSockets, endSocket } from '../http/websocket.ts';
 import type { HttpResponse } from '../http/response.ts';
 import { json, sendResponse } from '../http/response.ts';
 import { createMetrics } from './metrics.ts';
@@ -181,7 +181,7 @@ export const createKernel = (options: KernelOptions): Kernel => {
         response.assignSocket(socket as Socket);
         response.setHeader('Connection', 'close');
         response.once('finish', () => {
-          socket.end();
+          endSocket(socket);
         });
         rejectSuspended(response);
         return;
