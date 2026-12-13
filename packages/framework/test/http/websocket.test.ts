@@ -308,6 +308,51 @@ describe('websocket', () => {
     expect(received).toEqual(['early']);
   });
 
+  it('coupe la connexion d’un client qui ne la referme pas après la trame close', async () => {
+    const serverSocket: { current: Duplex | null } = { current: null };
+    server = createServer();
+    server.on('upgrade', (request, socket, head) => {
+      serverSocket.current = socket;
+      const res = websocket(
+        (client) => {
+          client.close(1000, 'Fin');
+        },
+        { closeTimeoutMs: 50 },
+      );
+      const ctx = createContext(request, new ServerResponse(request));
+      acceptWebSocket(request, socket, head, ctx, res.body as WebSocketUpgradePayload);
+    });
+
+    await new Promise<void>((resolve) => {
+      server?.listen(0, '127.0.0.1', resolve);
+    });
+    const port = (server.address() as { port: number }).port;
+
+    // allowHalfOpen : le client reçoit la fermeture du serveur mais ne referme jamais sa moitié de connexion.
+    const net = await import('node:net');
+    const tcp = net.connect({ port, host: '127.0.0.1', allowHalfOpen: true }, () => {
+      tcp.write(
+        [
+          'GET / HTTP/1.1',
+          'Host: localhost',
+          'Upgrade: websocket',
+          'Connection: Upgrade',
+          'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==',
+          'Sec-WebSocket-Version: 13',
+          '',
+          '',
+        ].join('\r\n'),
+      );
+    });
+    tcp.on('data', () => {});
+    tcp.on('error', () => {});
+
+    await vi.waitFor(() => {
+      expect(serverSocket.current?.destroyed).toBe(true);
+    });
+    tcp.destroy();
+  });
+
   it('rejette les erreurs de protocole (non masquée, continuation, fragment incomplet, binaire, opcode inconnu, trop grand)', async () => {
     const cases: Array<{ name: string; frame: Buffer; expectedCode: number; maxPayloadBytes?: number }> = [
       { name: 'non masquée', frame: maskFrame(0x1, Buffer.from('x'), true, false), expectedCode: 1002 },
@@ -320,6 +365,17 @@ describe('websocket', () => {
       { name: 'binaire non supporté', frame: maskFrame(0x2, Buffer.from('bin')), expectedCode: 1003 },
       { name: 'opcode inconnu', frame: maskFrame(0x3, Buffer.from('x')), expectedCode: 1002 },
       { name: 'trop volumineux', frame: maskFrame(0x1, Buffer.from('toolong')), expectedCode: 1009, maxPayloadBytes: 4 },
+      {
+        // Chaque morceau est sous la limite, mais pas le message entier.
+        name: 'message fragmenté trop volumineux',
+        frame: Buffer.concat([
+          maskFrame(0x1, Buffer.from('abc'), false),
+          maskFrame(0x0, Buffer.from('d'), false),
+          maskFrame(0x0, Buffer.from('e'), false),
+        ]),
+        expectedCode: 1009,
+        maxPayloadBytes: 4,
+      },
       {
         name: 'trop volumineux 64-bit',
         frame: maskFrame(0x1, Buffer.alloc(70000, 65)),

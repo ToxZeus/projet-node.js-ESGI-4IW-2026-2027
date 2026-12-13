@@ -710,6 +710,34 @@ describe('createKernel', () => {
       });
     };
 
+    // Client qui reçoit la réponse et la fin de connexion du serveur, mais ne referme jamais la sienne
+    // (allowHalfOpen), comme un client planté ou derrière un réseau coupé.
+    const halfOpenUpgrade = async (
+      host: string,
+      port: number,
+      path: string,
+    ): Promise<{ status: string; socket: import('node:net').Socket }> => {
+      const { connect } = await import('node:net');
+      const socket = connect({ port, host, allowHalfOpen: true });
+      socket.on('error', () => {});
+      const status = await new Promise<string>((resolve) => {
+        socket.once('data', (chunk: Buffer) => resolve(chunk.toString().split('\r\n')[0]));
+        socket.write(
+          [
+            `GET ${path} HTTP/1.1`,
+            'Host: localhost',
+            'Upgrade: websocket',
+            'Connection: Upgrade',
+            'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==',
+            'Sec-WebSocket-Version: 13',
+            '',
+            '',
+          ].join('\r\n'),
+        );
+      });
+      return { status, socket };
+    };
+
     it('accepte les WebSockets après changeAddress, refuse pendant suspend, et ferme avec 1001 à stop', async () => {
       const kernel = track(
         createKernel({
@@ -734,6 +762,49 @@ describe('createKernel', () => {
 
       await kernel.stop();
       expect(await connected.closePromise).toBe(1001);
+    });
+
+    it('s’arrête même si un client WebSocket ne referme jamais sa connexion', async () => {
+      const kernel = track(
+        createKernel({
+          config: makeConfig(),
+          routes: () => {
+            Route.ws('/live', () => websocket(() => {}, { closeTimeoutMs: 50 }));
+          },
+        }),
+      );
+      const address = await kernel.start({ port: 0 });
+
+      const tcp = await halfOpenUpgrade(address.host, address.port, '/v1/live');
+      expect(tcp.status).toBe('HTTP/1.1 101 Switching Protocols');
+
+      // Sans délai de fermeture, stop() resterait bloqué et le test dépasserait son délai.
+      await kernel.stop();
+      expect(kernel.address).toBeNull();
+      tcp.socket.destroy();
+    });
+
+    it('s’arrête même si un client dont la mise à niveau est refusée ne referme jamais sa connexion', async () => {
+      const kernel = track(
+        createKernel({
+          config: makeConfig(),
+          routes: () => {
+            Route.ws('/live', () => websocket(() => {}));
+          },
+        }),
+      );
+      const address = await kernel.start({ port: 0 });
+
+      const notFound = await halfOpenUpgrade(address.host, address.port, '/v1/inconnue');
+      expect(notFound.status).toBe('HTTP/1.1 404 Not Found');
+      kernel.suspend();
+      const suspended = await halfOpenUpgrade(address.host, address.port, '/v1/live');
+      expect(suspended.status).toBe('HTTP/1.1 503 Service Unavailable');
+
+      await kernel.stop();
+      expect(kernel.address).toBeNull();
+      notFound.socket.destroy();
+      suspended.socket.destroy();
     });
   });
 });
