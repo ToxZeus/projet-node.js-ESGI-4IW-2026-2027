@@ -1,15 +1,17 @@
-import type { Server, ServerResponse } from 'node:http';
-import { createServer } from 'node:http';
+import type { Server } from 'node:http';
+import { createServer, ServerResponse } from 'node:http';
+import type { Socket } from 'node:net';
 import type { Config } from '../config/config.ts';
 import { validateConfig } from '../config/validate-config.ts';
 import type { DatabasePool } from '../db/pool.ts';
 import { createPool } from '../db/pool.ts';
 import { HttpError, toErrorBody } from '../http/errors.ts';
 import { closeEventStreams } from '../http/events.ts';
+import { closeWebSockets } from '../http/websocket.ts';
 import type { HttpResponse } from '../http/response.ts';
 import { json, sendResponse } from '../http/response.ts';
 import { createMetrics } from './metrics.ts';
-import { handleRequest } from '../routing/pipeline.ts';
+import { handleRequest, handleUpgrade } from '../routing/pipeline.ts';
 import type { Middleware } from '../routing/router.ts';
 import { Route } from '../routing/routes.ts';
 
@@ -160,7 +162,7 @@ export const createKernel = (options: KernelOptions): Kernel => {
   };
 
   const createHttpServer = (): Server => {
-    return createServer((request, response) => {
+    const server = createServer((request, response) => {
       metrics.track(response);
       active.add(response);
       response.once('close', () => {
@@ -172,6 +174,22 @@ export const createKernel = (options: KernelOptions): Kernel => {
       }
       void handleRequest(request, response, middlewares, production);
     });
+
+    server.on('upgrade', (request, socket, head) => {
+      if (suspended) {
+        const response = new ServerResponse(request);
+        response.assignSocket(socket as Socket);
+        response.setHeader('Connection', 'close');
+        response.once('finish', () => {
+          socket.end();
+        });
+        rejectSuspended(response);
+        return;
+      }
+      void handleUpgrade(request, socket, head, middlewares, production);
+    });
+
+    return server;
   };
 
   const listenOn = async (host: string, port: number): Promise<ListenAddress> => {
@@ -189,6 +207,7 @@ export const createKernel = (options: KernelOptions): Kernel => {
     const current = listening.server;
     listening = null;
     closeEventStreams();
+    closeWebSockets(1001, 'Serveur en cours d’arrêt');
     // Les réponses encore en cours ferment leur connexion au lieu de la garder ouverte (keep-alive),
     // sinon l'arrêt attendrait que chaque client ferme la sienne.
     for (const response of active) {
