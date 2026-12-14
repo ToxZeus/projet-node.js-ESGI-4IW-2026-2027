@@ -93,7 +93,7 @@ Pour repartir d'une base vide : `docker rm -f projet-db`, puis relancer la comma
 | --- | --- |
 | `npm run dev` | Lance l'API avec `tsx watch` (lit `.env`), redémarre à chaque modification |
 | `npm run console` | Ouvre la [console de pilotage](#console-de-pilotage) du serveur (lit `.env`) |
-| `npm run demo:data -- <url>` | Remplit une API avec des données de démo : 3 comptes, 4 carnets publics et 1 privé, des étapes avec photos, des commentaires. Passe par l'API publique (local ou production). Le mot de passe des comptes vient de `DEMO_PASSWORD`, ou est demandé au lancement. Le script peut être relancé : rien n'est créé en double |
+| `npm run demo:data -- <url>` | Remplit une API avec des données de démo : 5 comptes, les 5 carnets de la démo (n° 1 à 4 publics, n° 5 privé) et 66 carnets d'un catalogue (60 publics), avec des étapes datées de 2024 à 2026, des photos et des commentaires. Écrit aussi un fichier SQL qui répartit les dates de création des carnets du catalogue, à lancer sur le serveur. Passe par l'API publique (local ou production). Le mot de passe des comptes vient de `DEMO_PASSWORD`, ou est demandé au lancement. Le script peut être relancé : rien n'est créé en double |
 | `npm run typecheck` | Vérifie les types avec `tsc --noEmit`, sur tout le monorepo |
 | `npm test` | Tests vitest avec couverture. **Échoue si une mesure descend sous 100 %** |
 | `npm run build` | Bundle de production avec rolldown : `apps/api/dist/main.js` |
