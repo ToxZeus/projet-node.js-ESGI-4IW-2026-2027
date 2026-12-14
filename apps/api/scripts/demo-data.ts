@@ -5,9 +5,18 @@
 // Le mot de passe des comptes de démo vient de DEMO_PASSWORD, ou est demandé au lancement : il n'est jamais
 // écrit dans le dépôt, qui est public. Le script peut être relancé : les comptes existants sont réutilisés
 // et un carnet déjà présent (même titre, même auteur) n'est pas recréé.
+//
+// En plus des cinq carnets de la démo (n° 1 à 5), le script crée les carnets du catalogue (demo-catalog.ts),
+// avec des étapes datées de 2024 à 2026. L'API ne permet pas de choisir la date de création d'un carnet :
+// le script écrit donc un fichier SQL qui la répartit dans le temps, à lancer sur le serveur (voir la fin).
+// Les requêtes sont espacées (DEMO_THROTTLE_MS, 700 ms par défaut) pour rester sous la limite de débit.
 
+import { writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { crc32, deflateSync } from 'node:zlib';
+import { CATALOG } from './demo-catalog.ts';
 
 type Rgb = readonly [number, number, number];
 
@@ -69,6 +78,8 @@ const USERS: DemoUser[] = [
   { key: 'camille', email: 'camille.demo@example.com', displayName: 'Camille (démo)' },
   { key: 'leo', email: 'leo.demo@example.com', displayName: 'Léo (démo)' },
   { key: 'ines', email: 'ines.demo@example.com', displayName: 'Inès (démo)' },
+  { key: 'nora', email: 'nora.demo@example.com', displayName: 'Nora (démo)' },
+  { key: 'malik', email: 'malik.demo@example.com', displayName: 'Malik (démo)' },
 ];
 
 const JOURNEYS: DemoJourney[] = [
@@ -205,6 +216,134 @@ const JOURNEYS: DemoJourney[] = [
   },
 ];
 
+// Carnets du catalogue. Un générateur pseudo-aléatoire à graine fixe : chaque lancement produit exactement
+// les mêmes carnets, ce qui permet de relancer le script sans doublon.
+interface GeneratedJourney extends DemoJourney {
+  createdAt: string;
+  updatedAt: string;
+}
+
+const seeded = (seed: number) => {
+  let state = seed;
+  const next = (): number => {
+    state = (state + 0x6d2b79f5) | 0;
+    let t = Math.imul(state ^ (state >>> 15), 1 | state);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  const int = (min: number, max: number): number => min + Math.floor(next() * (max - min + 1));
+  const pick = <T>(items: readonly T[]): T => items[int(0, items.length - 1)];
+  return { next, int, pick };
+};
+
+const STEP_TEXTS = [
+  (place: string) => `Arrivée à ${place} en fin de journée, juste le temps de poser les sacs.`,
+  (place: string) => `${place} tôt le matin, avant l’arrivée des groupes.`,
+  (place: string) => `Une journée entière à ${place}, et on aurait pu rester plus longtemps.`,
+  (place: string) => `Pluie toute la matinée à ${place}, puis une éclaircie magnifique.`,
+  (place: string) => `${place} : le meilleur repas du voyage, dans une petite adresse conseillée par notre hôte.`,
+  (place: string) => `Longue étape pour rejoindre ${place}, mais la vue valait chaque kilomètre.`,
+  (place: string) => `Départ de ${place} le cœur un peu serré.`,
+];
+
+const COMMENT_TEXTS = [
+  'Superbes photos, ça donne envie de partir !',
+  'Combien de temps faut-il prévoir au minimum ?',
+  'On y était l’an dernier, vous avez eu plus de chance avec la météo.',
+  'Merci pour les conseils, je note tout pour cet été.',
+  'Quel budget pour ce voyage ?',
+  'Vous avez réservé les hébergements à l’avance ?',
+  'La troisième étape a l’air incroyable.',
+  'Ajouté à ma liste, merci !',
+  'Vous y retourneriez ?',
+  'Le meilleur carnet que j’ai lu cette semaine.',
+  'Vous voyagiez avec quel sac ?',
+  'J’adore le format, très clair.',
+];
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+const FIRST_START = Date.UTC(2024, 0, 8);
+const LAST_START = Date.UTC(2026, 10, 1);
+const LATEST_CREATION = Date.UTC(2026, 11, 10, 18);
+
+const isoDate = (time: number): string => new Date(time).toISOString().slice(0, 10);
+
+const generateJourneys = (): GeneratedJourney[] => {
+  const random = seeded(2026);
+  const palettes = Object.values(PALETTES);
+  const authors = USERS.map((user) => user.key);
+
+  // Dates de départ réparties sur près de trois ans, puis mélangées : l'ordre des identifiants n'est pas
+  // celui des dates, ce qui montre que le tri par date utilise bien la date.
+  const span = (LAST_START - FIRST_START) / (CATALOG.length - 1);
+  const starts = CATALOG.map((_, index) => FIRST_START + Math.round(index * span) + random.int(0, 5) * DAY_MS);
+  for (let index = starts.length - 1; index > 0; index--) {
+    const other = random.int(0, index);
+    [starts[index], starts[other]] = [starts[other], starts[index]];
+  }
+
+  return CATALOG.map((entry, index) => {
+    const author = authors[(index + random.int(0, 1)) % authors.length];
+    let day = starts[index];
+    const steps: DemoStep[] = entry.places.map((place, position) => {
+      if (position > 0) {
+        day += random.int(1, 3) * DAY_MS;
+      }
+      return {
+        title: place,
+        description: random.pick(STEP_TEXTS)(place),
+        stepDate: isoDate(day),
+        photo: position === 0 ? random.pick(palettes) : undefined,
+      };
+    });
+
+    const readers = authors.filter((key) => key !== author);
+    const commentCount = random.pick([0, 0, 1, 1, 2, 2, 3, 4, 6]);
+    const texts = [...COMMENT_TEXTS].sort(() => random.next() - 0.5).slice(0, commentCount);
+    const comments = texts.map((content) => ({ author: random.pick(readers), content }));
+    // Un carnet privé n'est lisible que par son auteur : les autres comptes ne peuvent pas le commenter.
+    const visibility = index % 11 === 10 ? 'private' : 'public';
+
+    const created = Math.min(day + random.int(2, 9) * DAY_MS + random.int(7, 22) * 60 * 60 * 1000, LATEST_CREATION);
+    const updated = Math.min(created + random.int(0, 15) * DAY_MS, LATEST_CREATION + 2 * DAY_MS);
+
+    return {
+      author,
+      title: entry.title,
+      summary: entry.summary,
+      visibility,
+      tags: entry.tags,
+      cover: random.pick(palettes),
+      steps,
+      comments: visibility === 'private' ? [] : comments,
+      createdAt: new Date(created).toISOString(),
+      updatedAt: new Date(updated).toISOString(),
+    };
+  });
+};
+
+// Requêtes SQL qui donnent aux carnets générés leur date de création, et des dates cohérentes à leurs
+// étapes et commentaires. Le déclencheur qui met updated_at à now() est suspendu le temps de la transaction.
+const datesSql = (rows: Array<{ id: number; createdAt: string; updatedAt: string }>): string =>
+  [
+    '-- Dates des carnets de démonstration générés (npm run demo:data).',
+    'BEGIN;',
+    'CREATE TEMP TABLE demo_dates (id BIGINT PRIMARY KEY, created TIMESTAMPTZ NOT NULL, updated TIMESTAMPTZ NOT NULL) ON COMMIT DROP;',
+    'INSERT INTO demo_dates (id, created, updated) VALUES',
+    rows.map((row) => `  (${row.id}, '${row.createdAt}', '${row.updatedAt}')`).join(',\n') + ';',
+    'ALTER TABLE journeys DISABLE TRIGGER journeys_set_updated_at;',
+    'UPDATE journeys j SET created_at = d.created, updated_at = d.updated FROM demo_dates d WHERE j.id = d.id;',
+    'ALTER TABLE journeys ENABLE TRIGGER journeys_set_updated_at;',
+    "UPDATE steps s SET created_at = d.created + (s.position + 1) * interval '20 minutes' FROM demo_dates d WHERE s.journey_id = d.id;",
+    'WITH ordered AS (',
+    '  SELECT c.id, d.created, row_number() OVER (PARTITION BY c.journey_id ORDER BY c.id) AS n',
+    '  FROM comments c JOIN demo_dates d ON d.id = c.journey_id',
+    ')',
+    "UPDATE comments c SET created_at = o.created + o.n * interval '1 day 3 hours' FROM ordered o WHERE c.id = o.id;",
+    'COMMIT;',
+    '',
+  ].join('\n');
+
 // Image PNG générée sans dépendance : un ciel en dégradé, un horizon de collines et un soleil.
 const createPng = (palette: Palette, width: number = 640, height: number = 360): Buffer => {
   const mix = (from: Rgb, to: Rgb, t: number): Rgb => [
@@ -262,11 +401,17 @@ const createPng = (palette: Palette, width: number = 640, height: number = 360):
 
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
-const createClient = (baseUrl: string) => {
-  // La limite de débit de l'API (100 requêtes par minute) peut être atteinte si le script est relancé
-  // aussitôt : on attend le délai indiqué par Retry-After, puis on réessaie.
+const createClient = (baseUrl: string, throttleMs: number) => {
+  // Les requêtes sont espacées pour rester sous la limite de débit de l'API (100 par minute). Si elle est
+  // atteinte quand même (script relancé aussitôt), on attend le délai indiqué par Retry-After et on réessaie.
+  let lastRequest = 0;
   const request = async (method: string, path: string, options: { token?: string; body?: unknown; form?: FormData } = {}) => {
     for (let attempt = 0; ; attempt++) {
+      const wait = lastRequest + throttleMs - Date.now();
+      if (wait > 0) {
+        await sleep(wait);
+      }
+      lastRequest = Date.now();
       const headers: Record<string, string> = {};
       if (options.token !== undefined) {
         headers.Authorization = `Bearer ${options.token}`;
@@ -280,10 +425,10 @@ const createClient = (baseUrl: string) => {
       }
 
       const response = await fetch(new URL(path, baseUrl), { method, headers, body });
-      if (response.status === 429 && attempt < 3) {
-        const wait = Number(response.headers.get('retry-after') ?? '10');
-        console.log(`  limite de débit atteinte, nouvel essai dans ${wait} s`);
-        await sleep(wait * 1000);
+      if (response.status === 429 && attempt < 5) {
+        const retryAfter = Number(response.headers.get('retry-after') ?? '10');
+        console.log(`  limite de débit atteinte, nouvel essai dans ${retryAfter} s`);
+        await sleep(retryAfter * 1000);
         continue;
       }
       const text = await response.text();
@@ -334,7 +479,8 @@ const main = async (): Promise<void> => {
     throw new Error('Le mot de passe doit contenir au moins 8 caractères');
   }
 
-  const api = createClient(baseUrl);
+  const throttleMs = Number(process.env.DEMO_THROTTLE_MS ?? '700');
+  const api = createClient(baseUrl, throttleMs);
   await api.expect(200, 'GET', '/v1/health');
   console.log(`API : ${baseUrl}\n`);
 
@@ -368,18 +514,37 @@ const main = async (): Promise<void> => {
     return found;
   };
 
-  console.log('\nCarnets');
-  const summary: Array<{ id: number; title: string; visibility: string; author: string }> = [];
-  for (const journey of JOURNEYS) {
+  // Titres déjà présents, par auteur, toutes pages confondues (un auteur peut avoir plus de 50 carnets).
+  const existingTitles = new Map<string, Map<string, number>>();
+  const titlesOf = async (key: string): Promise<Map<string, number>> => {
+    const cached = existingTitles.get(key);
+    if (cached !== undefined) {
+      return cached;
+    }
+    const owner = account(key);
+    const titles = new Map<string, number>();
+    for (let offset = 0; ; offset += 50) {
+      const page = (await api.expect(200, 'GET', `/v2/journeys?authorId=${owner.id}&limit=50&offset=${offset}`, {
+        token: owner.token,
+      })) as { data: Array<{ id: number; title: string }> };
+      for (const item of page.data) {
+        titles.set(item.title, item.id);
+      }
+      if (page.data.length < 50) {
+        break;
+      }
+    }
+    existingTitles.set(key, titles);
+    return titles;
+  };
+
+  // Crée le carnet s'il n'existe pas encore, et renvoie son identifiant.
+  const ensureJourney = async (journey: DemoJourney): Promise<{ id: number; created: boolean }> => {
     const owner = account(journey.author);
-    const existing = (await api.expect(200, 'GET', `/v2/journeys?authorId=${owner.id}&limit=50`, {
-      token: owner.token,
-    })) as { data: Array<{ id: number; title: string }> };
-    const already = existing.data.find((item) => item.title === journey.title);
+    const titles = await titlesOf(journey.author);
+    const already = titles.get(journey.title);
     if (already !== undefined) {
-      summary.push({ id: already.id, title: journey.title, visibility: journey.visibility, author: journey.author });
-      console.log(`  déjà présent  #${already.id} ${journey.title}`);
-      continue;
+      return { id: already, created: false };
     }
 
     const form = new FormData();
@@ -408,11 +573,39 @@ const main = async (): Promise<void> => {
       });
     }
 
-    summary.push({ id: created.id, title: journey.title, visibility: journey.visibility, author: journey.author });
+    titles.set(journey.title, created.id);
+    return { id: created.id, created: true };
+  };
+
+  console.log('\nCarnets de la démo');
+  const summary: Array<{ id: number; title: string; visibility: string; author: string }> = [];
+  for (const journey of JOURNEYS) {
+    const { id, created } = await ensureJourney(journey);
+    summary.push({ id, title: journey.title, visibility: journey.visibility, author: journey.author });
     console.log(
-      `  créé          #${created.id} ${journey.title} (${plural(journey.steps.length, 'étape')}, ${plural(journey.comments.length, 'commentaire')})`,
+      created
+        ? `  créé          #${id} ${journey.title} (${plural(journey.steps.length, 'étape')}, ${plural(journey.comments.length, 'commentaire')})`
+        : `  déjà présent  #${id} ${journey.title}`,
     );
   }
+
+  const generated = generateJourneys();
+  console.log(`\nCarnets du catalogue (${generated.length}, environ ${Math.ceil((generated.length * 7 * throttleMs) / 60000)} min)`);
+  const dated: Array<{ id: number; createdAt: string; updatedAt: string }> = [];
+  let createdCount = 0;
+  for (const [index, journey] of generated.entries()) {
+    const { id, created } = await ensureJourney(journey);
+    dated.push({ id, createdAt: journey.createdAt, updatedAt: journey.updatedAt });
+    if (created) {
+      createdCount++;
+    }
+    console.log(
+      `  ${String(index + 1).padStart(2)}/${generated.length} ${created ? 'créé        ' : 'déjà présent'} #${String(id).padEnd(4)} ${journey.visibility === 'private' ? '(privé) ' : ''}${journey.title}`,
+    );
+  }
+
+  const sqlPath = process.env.DEMO_SQL ?? join(tmpdir(), 'demo-dates.sql');
+  writeFileSync(sqlPath, datesSql(dated));
 
   const firstPublic = summary.find((item) => item.visibility === 'public');
   const privateOne = summary.find((item) => item.visibility === 'private');
@@ -420,7 +613,14 @@ const main = async (): Promise<void> => {
   for (const item of summary) {
     console.log(`  #${String(item.id).padEnd(4)} ${item.visibility.padEnd(7)} ${item.author.padEnd(8)} ${item.title}`);
   }
+  const privateGenerated = generated.filter((journey) => journey.visibility === 'private').length;
+  console.log(
+    `  + ${generated.length} carnets du catalogue (${createdCount} créés maintenant, ${generated.length - privateGenerated} publics, ${privateGenerated} privés)`,
+  );
   console.log('\nComptes de démo : ' + USERS.map((user) => user.email).join(', '));
+  console.log(`\nDates de création des carnets du catalogue : ${sqlPath}`);
+  console.log("  L'API ne permet pas de les choisir. Sur le serveur, dans le dossier du docker-compose.yml :");
+  console.log('  docker compose exec -T db psql -U projet -d projet -v ON_ERROR_STOP=1 < demo-dates.sql');
   if (firstPublic !== undefined) {
     console.log('\nPour la démo :');
     console.log(`  curl ${baseUrl}/v2/journeys/${firstPublic.id}`);
